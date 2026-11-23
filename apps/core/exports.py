@@ -483,9 +483,9 @@ def get_wide_format_data(patients_qs):
             nact.planned_cycles if (nact and nact.planned_cycles) else '',
             nact.cycles.count() if nact else '',
             nact.response_to_nact.response_code if (nact and nact.response_to_nact) else '',
-            getattr(nact, 'treatment_status', (nact.nact_status.status_name if (nact and nact.nact_status) else '')),
+            (getattr(nact, 'treatment_status', None) or (nact.nact_status.status_name if (nact and nact.nact_status) else '') or '') if nact else '',
             format_compliance_reason(nact, 'compliance_reason', 'specify_reason'),
-            getattr(nact, 'post_nact_staging', ''),
+            getattr(nact, 'post_nact_staging', '') if nact else '',
             1 if (nact and nact.is_approved) else 0,
             
             # 5. External Beam Radiotherapy (EBRT) & Concurrent Chemo
@@ -498,7 +498,7 @@ def get_wide_format_data(patients_qs):
             ebrt.ebrt_start_date.isoformat() if (ebrt and ebrt.ebrt_start_date) else '',
             ebrt.ebrt_end_date.isoformat() if (ebrt and ebrt.ebrt_end_date) else '',
             ebrt_ott_days if ebrt_ott_days is not None else '',
-            getattr(ebrt, 'treatment_status', (ebrt.course_status.status_name if (ebrt and ebrt.course_status) else '')),
+            (getattr(ebrt, 'treatment_status', None) or (ebrt.course_status.status_name if (ebrt and ebrt.course_status) else '') or '') if ebrt else '',
             format_compliance_reason(ebrt, 'compliance_reason', 'specify_reason'),
             1 if (ebrt and ebrt.is_approved) else 0,
             1 if (conc and conc.concurrent_received) else 0,
@@ -519,16 +519,16 @@ def get_wide_format_data(patients_qs):
             round(bladder_eqd2, 1) if bladder_eqd2 > 0 else '',
             round(rectum_eqd2, 1) if rectum_eqd2 > 0 else '',
             round(sigmoid_eqd2, 1) if sigmoid_eqd2 > 0 else '',
-            getattr(brachy, 'treatment_status', (brachy.completion_status or '')),
+            (getattr(brachy, 'treatment_status', None) or brachy.completion_status or '') if brachy else '',
             format_compliance_reason(brachy, 'compliance_reason', 'specify_reason'),
             1 if (brachy and brachy.is_approved) else 0,
             
             # 7. Adjuvant Chemotherapy
             1 if (adj and adj.adjuvant_received) else 0,
-            adj.chemo_regimen.regimen_code if (adj and adj.chemo_regimen) else '',
-            adj.planned_cycles if (adj and adj.planned_cycles) else '',
+            adj.chemo_regimen.regimen_code if (adj and hasattr(adj, 'chemo_regimen') and adj.chemo_regimen) else '',
+            adj.planned_cycles if (adj and hasattr(adj, 'planned_cycles') and adj.planned_cycles) else '',
             adj.cycles.count() if adj else '',
-            getattr(adj, 'treatment_status', (adj.chemo_status.status_name if (adj and adj.chemo_status) else '')),
+            (getattr(adj, 'treatment_status', None) or (adj.chemo_status.status_name if (adj and adj.chemo_status) else '') or '') if adj else '',
             format_compliance_reason(adj, 'compliance_reason', 'specify_reason'),
             1 if (adj and adj.is_approved) else 0,
             
@@ -806,11 +806,12 @@ def get_long_format_data(patients_qs):
             for sess in br.sessions.all():
                 app_name = sess.applicator.name if sess.applicator else 'Brachy Applicator'
                 for fx in sess.fractions.all():
+                    fx_num = getattr(fx, 'overall_fraction_number', getattr(fx, 'fraction_number_in_session', 1))
                     rows.append([
                         pt.mr_no, pt.pt_name, site_str, stage_str,
-                        'Brachytherapy', f"Brachy-C{br.brachy_course_id}-S{sess.session_number}", fx.fraction_number,
+                        'Brachytherapy', f"Brachy-C{br.brachy_course_id}-S{sess.session_number}", fx_num,
                         fx.fraction_date.isoformat() if fx.fraction_date else (sess.session_date.isoformat() if sess.session_date else ''),
-                        f"{app_name} (Fx #{fx.fraction_number})",
+                        f"{app_name} (Fx #{fx_num})",
                         fx.dose_delivered_gy or fx.hrctv_d90_gy or '',
                         'Gy',
                         '', '',

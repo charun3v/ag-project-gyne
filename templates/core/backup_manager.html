@@ -1,0 +1,275 @@
+{% extends 'base.html' %}
+
+{% block title %}Database Backup & Restore Manager - Kidwai Memorial Institute of Oncology{% endblock %}
+
+{% block content %}
+<div class="access-subform">
+    <!-- Header -->
+    <div class="access-subform-header" style="display: flex; justify-content: space-between; align-items: center; background: #003366; color: #fff; padding: 6px 12px;">
+        <span style="font-weight: bold; font-size: 13px;">💾 frmBackupManager: Automated Database Backup & Non-Destructive Restore Engine</span>
+        <div style="font-size: 11px;">
+            <a href="{% url 'dashboard' %}" style="color: #fff; text-decoration: underline;">Back to Dashboard</a>
+        </div>
+    </div>
+
+    <div class="access-subform-body" style="padding: 12px; background: #f0f0f0;">
+
+        <!-- Quick Summary KPI Ribbon -->
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 12px;">
+            <div style="background: #fff; border: 1px solid #b8cddf; border-left: 4px solid #003366; padding: 8px 12px; border-radius: 3px;">
+                <div style="font-size: 10px; color: #666; text-transform: uppercase; font-weight: bold;">Active Patients</div>
+                <div style="font-size: 18px; font-weight: bold; color: #003366;">{{ total_patients }}</div>
+            </div>
+            <div style="background: #fff; border: 1px solid #b8cddf; border-left: 4px solid #28a745; padding: 8px 12px; border-radius: 3px;">
+                <div style="font-size: 10px; color: #666; text-transform: uppercase; font-weight: bold;">Clinical Encounters</div>
+                <div style="font-size: 18px; font-weight: bold; color: #28a745;">{{ total_encounters }}</div>
+            </div>
+            <div style="background: #fff; border: 1px solid #b8cddf; border-left: 4px solid #17a2b8; padding: 8px 12px; border-radius: 3px;">
+                <div style="font-size: 10px; color: #666; text-transform: uppercase; font-weight: bold;">Total Treatments</div>
+                <div style="font-size: 18px; font-weight: bold; color: #17a2b8;">{{ total_treatments }}</div>
+            </div>
+            <div style="background: #fff; border: 1px solid #b8cddf; border-left: 4px solid #fd7e14; padding: 8px 12px; border-radius: 3px;">
+                <div style="font-size: 10px; color: #666; text-transform: uppercase; font-weight: bold;">Stored Backups</div>
+                <div style="font-size: 18px; font-weight: bold; color: #fd7e14;">{{ backup_count }}</div>
+            </div>
+            <div style="background: #fff; border: 1px solid #b8cddf; border-left: 4px solid #6c757d; padding: 8px 12px; border-radius: 3px;">
+                <div style="font-size: 10px; color: #666; text-transform: uppercase; font-weight: bold;">Disk Free Space</div>
+                <div style="font-size: 18px; font-weight: bold; color: #333;">{{ disk_free }} <span style="font-size: 11px; font-weight: normal; color: #777;">(of {{ disk_total }})</span></div>
+            </div>
+        </div>
+
+        <!-- Two Column Layout: Backup & Settings | Non-Destructive Import -->
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px;">
+
+            <!-- Column 1: One-Click Automated Backup & Folder Config -->
+            <div style="display: flex; flex-direction: column; gap: 12px;">
+                <!-- Card: One-Click Automated Backup -->
+                <div style="background: #fff; border: 1px solid #b8cddf; border-radius: 4px; padding: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
+                    <div style="font-size: 13px; font-weight: bold; color: #003366; margin-bottom: 6px; display: flex; align-items: center; gap: 6px;">
+                        <span>⚡ One-Click Automated Backup</span>
+                    </div>
+                    <p style="font-size: 11px; color: #555; margin-bottom: 10px; line-height: 1.4;">
+                        Takes a complete, point-in-time timestamped snapshot of the live database, including raw SQLite tables, relational data models (JSON), patient documents, and cryptographic verification checksum.
+                    </p>
+
+                    <form method="POST" action="{% url 'backup_run' %}" onsubmit="showBackupProgress(this)">
+                        {% csrf_token %}
+                        <div style="margin-bottom: 10px;">
+                            <label for="backup_notes" style="font-size: 11px; font-weight: bold; color: #333; display: block; margin-bottom: 3px;">
+                                Backup Notes / Description (Optional):
+                            </label>
+                            <input type="text" id="backup_notes" name="backup_notes"
+                                   placeholder="e.g. Regular weekly backup, Pre-upgrade snapshot..."
+                                   style="width: 100%; box-sizing: border-box; font-size: 11px; padding: 5px 8px; border: 1px solid #707070; border-radius: 2px;">
+                        </div>
+
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <span style="font-size: 11px; color: #666;">
+                                Destination: <strong style="color: #003366;">{{ backup_folder }}</strong>
+                            </span>
+                            <button type="submit" id="btnRunBackup" class="btn-access btn-primary-action"
+                                    style="background: #28a745; border-color: #1e7e34; color: #fff; font-weight: bold; padding: 6px 14px; font-size: 12px; cursor: pointer;">
+                                💾 Run One-Click Backup Now
+                            </button>
+                        </div>
+                    </form>
+                </div>
+
+                <!-- Card: Designated Backup Folder Configuration -->
+                <div style="background: #fff; border: 1px solid #b8cddf; border-radius: 4px; padding: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
+                    <div style="font-size: 13px; font-weight: bold; color: #003366; margin-bottom: 6px;">
+                        📁 Designated Backup Folder (Configurable by Admin)
+                    </div>
+                    <p style="font-size: 11px; color: #555; margin-bottom: 8px;">
+                        Specify any directory path on the server or connected network storage where all automated and pre-import safety backups will be stored.
+                    </p>
+
+                    <form method="POST" action="{% url 'backup_set_folder' %}" style="display: flex; gap: 8px; align-items: center;">
+                        {% csrf_token %}
+                        <input type="text" name="folder_path" value="{{ backup_folder }}" required
+                               style="flex-grow: 1; font-size: 11px; padding: 5px 8px; border: 1px solid #707070; border-radius: 2px; font-family: monospace;">
+                        <button type="submit" class="btn-access" style="font-weight: bold; color: #003366; white-space: nowrap; padding: 5px 12px;">
+                            💾 Save Folder Path
+                        </button>
+                    </form>
+                </div>
+            </div>
+
+            <!-- Column 2: Intelligent Non-Destructive Import / Restore Engine -->
+            <div style="background: #fff; border: 1px solid #b8cddf; border-radius: 4px; padding: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); display: flex; flex-direction: column; justify-content: space-between;">
+                <div>
+                    <div style="font-size: 13px; font-weight: bold; color: #003366; margin-bottom: 6px; display: flex; align-items: center; gap: 6px;">
+                        <span>📥 Intelligent Non-Destructive Import & Update</span>
+                    </div>
+
+                    <!-- Safety Guarantee Alert Banner -->
+                    <div style="background: #eef6ff; border: 1px solid #b8cddf; border-left: 4px solid #003366; padding: 8px 10px; border-radius: 3px; margin-bottom: 12px; font-size: 11px; line-height: 1.45; color: #002244;">
+                        <strong>🛡️ Safe, Non-Destructive Guarantee:</strong><br>
+                        • <strong>No Data Replacement:</strong> Existing clinical records are never wiped or destroyed.<br>
+                        • <strong>Zero Patient Duplication:</strong> Matched strictly on <code>MR No.</code>.<br>
+                        • <strong>Smart Incomplete Data Update:</strong> Fills in missing/incomplete fields without overwriting valid data.<br>
+                        • <strong>Automatic Pre-Import Safety Backup:</strong> Created automatically prior to applying changes.
+                    </div>
+
+                    <!-- Upload and Import Form -->
+                    <form method="POST" action="{% url 'backup_import' %}" enctype="multipart/form-data" id="importFileForm" onsubmit="return confirmImport(this)">
+                        {% csrf_token %}
+                        <div style="margin-bottom: 12px;">
+                            <label style="font-size: 11px; font-weight: bold; color: #333; display: block; margin-bottom: 4px;">
+                                Option A: Upload Backup Archive (.zip) from Computer:
+                            </label>
+                            <input type="file" name="backup_file" accept=".zip"
+                                   style="font-size: 11px; padding: 4px; width: 100%; border: 1px solid #707070; border-radius: 2px; background: #fafafa;">
+                        </div>
+
+                        <div style="display: flex; justify-content: flex-end;">
+                            <button type="submit" class="btn-access btn-primary-action"
+                                    style="background: #003366; border-color: #002244; color: #fff; font-weight: bold; padding: 6px 14px; font-size: 11px; cursor: pointer;">
+                                🔄 Upload & Merge Import
+                            </button>
+                        </div>
+                    </form>
+                </div>
+
+                <div style="border-top: 1px dashed #ccc; padding-top: 8px; margin-top: 10px; font-size: 11px; color: #666;">
+                    <strong>Option B:</strong> You can also click the <strong>"🔄 Update Database (Merge)"</strong> button in the Backups History table below to merge directly from any existing server backup.
+                </div>
+            </div>
+
+        </div>
+
+        <!-- Backup Archives History Table -->
+        <div style="background: #fff; border: 1px solid #b8cddf; border-radius: 4px; padding: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <div style="font-size: 13px; font-weight: bold; color: #003366; display: flex; align-items: center; gap: 6px;">
+                    <span>🗄️ Available Backups in Designated Folder ({{ backup_count }})</span>
+                </div>
+                <div style="font-size: 11px; color: #666;">
+                    Location: <code>{{ backup_folder }}</code>
+                </div>
+            </div>
+
+            {% if backups %}
+            <div style="overflow-x: auto;">
+                <table class="access-table" style="width: 100%; font-size: 11px; border-collapse: collapse;">
+                    <thead>
+                        <tr style="background: #e4eef6; border-bottom: 2px solid #b8cddf; color: #003366;">
+                            <th style="padding: 6px 8px; text-align: left;">Backup Archive Filename</th>
+                            <th style="padding: 6px 8px; text-align: left; width: 140px;">Created Date & Time</th>
+                            <th style="padding: 6px 8px; text-align: right; width: 80px;">Size</th>
+                            <th style="padding: 6px 8px; text-align: center; width: 80px;">Patients</th>
+                            <th style="padding: 6px 8px; text-align: left; width: 100px;">Created By</th>
+                            <th style="padding: 6px 8px; text-align: center; width: 250px;">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for b in backups %}
+                        <tr style="border-bottom: 1px solid #e0e0e0; {% if b.is_safety_backup %}background: #fffdf5;{% endif %}">
+                            <td style="padding: 6px 8px; font-family: monospace; font-size: 11px;">
+                                {% if b.is_safety_backup %}
+                                    <span style="background: #ffc107; color: #856404; font-size: 9px; padding: 1px 5px; border-radius: 2px; font-weight: bold; margin-right: 4px;">SAFETY BACKUP</span>
+                                {% else %}
+                                    <span style="background: #28a745; color: #fff; font-size: 9px; padding: 1px 5px; border-radius: 2px; font-weight: bold; margin-right: 4px;">FULL BACKUP</span>
+                                {% endif %}
+                                <strong>{{ b.filename }}</strong>
+                                {% if b.manifest.notes %}
+                                    <div style="font-size: 10px; color: #666; font-family: sans-serif; margin-top: 2px;">
+                                        Note: {{ b.manifest.notes }}
+                                    </div>
+                                {% endif %}
+                            </td>
+                            <td style="padding: 6px 8px; color: #555;">{{ b.modified_time|date:"Y-m-d H:i:s" }}</td>
+                            <td style="padding: 6px 8px; text-align: right; font-weight: bold; color: #333;">{{ b.size_formatted }}</td>
+                            <td style="padding: 6px 8px; text-align: center;">
+                                <span style="background: #eef6ff; color: #003366; padding: 2px 6px; border-radius: 3px; font-weight: bold;">
+                                    {{ b.patient_count }}
+                                </span>
+                            </td>
+                            <td style="padding: 6px 8px; color: #555;">{{ b.created_by }}</td>
+                            <td style="padding: 6px 8px; text-align: center;">
+                                <div style="display: flex; gap: 6px; justify-content: center; align-items: center;">
+                                    <!-- Direct Download Button -->
+                                    <a href="{% url 'backup_download' filename=b.filename %}" class="btn-access"
+                                       style="padding: 3px 8px; font-size: 10px; color: #003366;" title="Download zip to your computer">
+                                        ⬇️ Download
+                                    </a>
+
+                                    <!-- Non-Destructive Update Merge Button -->
+                                    <form method="POST" action="{% url 'backup_import' %}" style="display: inline;"
+                                          onsubmit="return confirmMergeExisting('{{ b.filename }}', '{{ b.patient_count }}')">
+                                        {% csrf_token %}
+                                        <input type="hidden" name="selected_backup_filename" value="{{ b.filename }}">
+                                        <button type="submit" class="btn-access"
+                                                style="padding: 3px 8px; font-size: 10px; background: #eef6ff; color: #003366; font-weight: bold; border-color: #003366; cursor: pointer;"
+                                                title="Non-destructively merge missing data into database">
+                                            🔄 Merge Update
+                                        </button>
+                                    </form>
+
+                                    <!-- Delete Button -->
+                                    <form method="POST" action="{% url 'backup_delete' filename=b.filename %}" style="display: inline;"
+                                          onsubmit="return confirmDeleteBackup('{{ b.filename }}')">
+                                        {% csrf_token %}
+                                        <button type="submit" class="btn-access"
+                                                style="padding: 3px 6px; font-size: 10px; color: #dc3545; border-color: #dc3545; background: #fff;"
+                                                title="Delete this backup archive">
+                                            🗑️
+                                        </button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div style="padding: 24px; text-align: center; color: #777; background: #fafafa; border: 1px dashed #ccc; border-radius: 4px;">
+                No backups found in <code>{{ backup_folder }}</code>.<br>
+                Click <strong>"💾 Run One-Click Backup Now"</strong> above to generate your first complete system snapshot!
+            </div>
+            {% endif %}
+        </div>
+
+    </div>
+</div>
+
+<script>
+function showBackupProgress(form) {
+    var btn = document.getElementById('btnRunBackup');
+    btn.disabled = true;
+    btn.innerHTML = '⏳ Generating Backup Archive... Please wait';
+    btn.style.opacity = '0.7';
+}
+
+function confirmImport(form) {
+    var fileInput = form.querySelector('input[type="file"]');
+    if (!fileInput.value) {
+        alert("Please choose a .zip backup file to upload.");
+        return false;
+    }
+    return confirm(
+        "🛡️ CONFIRM NON-DESTRUCTIVE IMPORT & MERGE\n\n" +
+        "• The system will match patients strictly by MR No. to avoid duplicates.\n" +
+        "• Incomplete/missing data will be safely updated without replacing existing valid records.\n" +
+        "• An automated pre-import safety backup will be taken before applying changes.\n\n" +
+        "Do you wish to proceed with this import?"
+    );
+}
+
+function confirmMergeExisting(filename, count) {
+    return confirm(
+        "🛡️ CONFIRM NON-DESTRUCTIVE MERGE FROM BACKUP:\n" + filename + "\n\n" +
+        "• Contains approx " + count + " patients.\n" +
+        "• No patient records will be duplicated.\n" +
+        "• Incomplete fields will be merged non-destructively.\n" +
+        "• An automated pre-import safety backup will be created.\n\n" +
+        "Proceed with this merge?"
+    );
+}
+
+function confirmDeleteBackup(filename) {
+    return confirm("Are you sure you want to permanently delete backup archive '" + filename + "'?");
+}
+</script>
+{% endblock %}

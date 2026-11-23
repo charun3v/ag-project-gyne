@@ -39,4 +39,12 @@ urlpatterns = [
     path('treatment/brachy/<str:mr_no>/', views.brachy_router_view, name='brachy_router'),
     path('treatment/adjuvant/<str:mr_no>/', views.adjuvant_router_view, name='adjuvant_router'),
     path('treatment/approve/<str:course_type>/<int:course_id>/', views.treatment_approve_toggle, name='treatment_approve_toggle'),
+
+    # Database Backup & Non-Destructive Restore Manager (Admin)
+    path('admin-panel/backup/', views.backup_manager_view, name='backup_manager'),
+    path('admin-panel/backup/run/', views.backup_run_view, name='backup_run'),
+    path('admin-panel/backup/set-folder/', views.backup_set_folder_view, name='backup_set_folder'),
+    path('admin-panel/backup/import/', views.backup_import_view, name='backup_import'),
+    path('admin-panel/backup/download/<str:filename>/', views.backup_download_view, name='backup_download'),
+    path('admin-panel/backup/delete/<str:filename>/', views.backup_delete_view, name='backup_delete'),
 ]

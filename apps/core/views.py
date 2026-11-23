@@ -1,10 +1,12 @@
 import csv
+import os
+import shutil
 from datetime import date
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
-from django.http import HttpResponse, HttpResponseBadRequest
+from django.http import HttpResponse, HttpResponseBadRequest, FileResponse, Http404
 from django.utils import timezone
 from django.db.models import Count
 
@@ -388,7 +390,7 @@ def export_data_view(request):
         'ebrt_courses__ebrt_intent', 'ebrt_courses__ebrt_technique', 'ebrt_courses__sites__ebrt_site',
         'ebrt_courses__concurrent_chemo_courses__chemo_regimen',
         'brachy_courses__brachy_source', 'brachy_courses__brachy_dosing', 'brachy_courses__sessions__fractions',
-        'adjuvant_courses__chemo_regimen', 'adjuvant_courses__chemo_status',
+        'adjuvant_courses__chemo_status',
         'follow_up_records__disease_status', 'follow_up_records__recurrence_site',
         'follow_up_records__recurrence_sites', 'follow_up_records__cause_of_death'
     ).order_by('-date_of_registration', 'mr_no')
@@ -1420,4 +1422,233 @@ def treatment_approve_toggle(request, course_type, course_id):
         messages.warning(request, f"Treatment course for {mr_no} unlocked. Routine modifications are now enabled.")
 
     return redirect(request.META.get('HTTP_REFERER', 'dashboard'))
+
+
+# ==============================================================================
+# DATABASE BACKUP & NON-DESTRUCTIVE RESTORE MANAGER (ADMIN ONLY)
+# ==============================================================================
+from core.backup_service import (
+    get_backup_destination_folder,
+    set_backup_destination_folder,
+    list_backups,
+    create_backup,
+    import_backup_archive,
+    format_bytes,
+)
+
+
+@login_required
+def backup_manager_view(request):
+    """
+    Admin control dashboard for database backup & intelligent import.
+    Displays current designated folder, available backups, disk storage stats,
+    and forms for one-click backup generation, folder configuration, and merge import.
+    """
+    if not is_admin_user(request.user):
+        messages.error(request, "Database Backup & Restore Manager is strictly restricted to Administrators.")
+        return redirect('dashboard')
+
+    backup_folder = get_backup_destination_folder()
+    backups = list_backups()
+
+    # Calculate free space on target volume
+    try:
+        usage = shutil.disk_usage(backup_folder)
+        disk_total_formatted = format_bytes(usage.total)
+        disk_free_formatted = format_bytes(usage.free)
+        disk_used_pct = round((usage.used / usage.total) * 100, 1)
+    except Exception:
+        disk_total_formatted = "Unknown"
+        disk_free_formatted = "Unknown"
+        disk_used_pct = 0
+
+    from systemic.models import ConcurrentChemoCourse
+
+    total_patients = Patient.objects.count()
+    total_encounters = Encounter.objects.count()
+    total_treatments = (
+        EBRTCourse.objects.count() +
+        BrachyCourse.objects.count() +
+        NACTCourse.objects.count() +
+        ConcurrentChemoCourse.objects.count() +
+        AdjuvantChemoCourse.objects.count()
+    )
+
+    return render(request, 'core/backup_manager.html', {
+        'backup_folder': backup_folder,
+        'backups': backups,
+        'backup_count': len(backups),
+        'disk_total': disk_total_formatted,
+        'disk_free': disk_free_formatted,
+        'disk_used_pct': disk_used_pct,
+        'total_patients': total_patients,
+        'total_encounters': total_encounters,
+        'total_treatments': total_treatments,
+    })
+
+
+@login_required
+def backup_run_view(request):
+    """
+    Executes an automated one-click backup into the designated folder.
+    """
+    if not is_admin_user(request.user):
+        messages.error(request, "Permission denied.")
+        return redirect('dashboard')
+
+    if request.method == 'POST':
+        notes = request.POST.get('backup_notes', '').strip()
+        try:
+            res = create_backup(user=request.user, notes=notes or "Automated Admin one-click backup")
+            messages.success(
+                request,
+                f"✅ Database backup created successfully: {res['filename']} "
+                f"({res['size_formatted']}, {res['manifest']['counts']['patients']} patients). "
+                f"Saved to designated folder: {get_backup_destination_folder()}"
+            )
+        except Exception as e:
+            messages.error(request, f"❌ Backup failed: {e}")
+
+    return redirect('backup_manager')
+
+
+@login_required
+def backup_set_folder_view(request):
+    """
+    Updates the designated backup directory path in AppSetting.
+    """
+    if not is_admin_user(request.user):
+        messages.error(request, "Permission denied.")
+        return redirect('dashboard')
+
+    if request.method == 'POST':
+        new_path = request.POST.get('folder_path', '').strip()
+        success, msg = set_backup_destination_folder(new_path, user=request.user)
+        if success:
+            messages.success(request, f"✅ Designated backup folder updated to: {msg}")
+        else:
+            messages.error(request, f"❌ Unable to set backup folder: {msg}")
+
+    return redirect('backup_manager')
+
+
+@login_required
+def backup_import_view(request):
+    """
+    Performs an intelligent, non-destructive import / merge.
+    Accepts an uploaded .zip archive or filename from the designated backup folder.
+    Pre-import safety backup is taken automatically.
+    """
+    if not is_admin_user(request.user):
+        messages.error(request, "Permission denied.")
+        return redirect('dashboard')
+
+    if request.method == 'POST':
+        target_file = None
+        target_name = "uploaded_file"
+
+        # Check if user uploaded a file
+        if 'backup_file' in request.FILES:
+            target_file = request.FILES['backup_file']
+            target_name = target_file.name
+        # Or selected an existing file from designated folder
+        elif 'selected_backup_filename' in request.POST:
+            fname = request.POST.get('selected_backup_filename', '').strip()
+            # Basic path traversal protection
+            if '..' in fname or '/' in fname or '\\' in fname:
+                messages.error(request, "Invalid filename specified.")
+                return redirect('backup_manager')
+            folder = get_backup_destination_folder()
+            full_path = os.path.join(folder, fname)
+            if not os.path.exists(full_path):
+                messages.error(request, f"Backup file '{fname}' not found in designated folder.")
+                return redirect('backup_manager')
+            target_file = full_path
+            target_name = fname
+        else:
+            messages.error(request, "Please select an existing backup or upload a valid .zip backup file.")
+            return redirect('backup_manager')
+
+        try:
+            stats = import_backup_archive(target_file, user=request.user)
+            if stats['success']:
+                msg_parts = [
+                    f"✅ Non-destructive import completed from '{target_name}':",
+                    f"• Patients Created: {stats['patients_created']}",
+                    f"• Patients Updated with missing data: {stats['patients_updated']}",
+                    f"• Existing Patients Unmodified: {stats['patients_unmodified']}",
+                    f"• Clinical Examinations Merged: {stats['encounters_merged']}",
+                    f"• SVG Findings Merged: {stats['svg_findings_merged']}",
+                    f"• Radiotherapy Courses Merged: {stats['ebrt_merged'] + stats['brachy_merged']}",
+                    f"• Systemic Courses Merged: {stats['chemo_merged']}",
+                    f"• Investigations Merged: {stats['investigations_merged']}",
+                    f"• Follow-Up Visits Merged: {stats['followups_merged']}",
+                ]
+                if stats.get('safety_backup'):
+                    msg_parts.append(f"• Automated pre-import safety backup: {stats['safety_backup']}")
+                messages.success(request, "<br>".join(msg_parts))
+            else:
+                err_text = "; ".join(stats.get('errors', [])) or "Unknown error"
+                messages.error(request, f"❌ Import failed (Database rolled back safely): {err_text}")
+        except Exception as e:
+            messages.error(request, f"❌ Unexpected error during import: {e}")
+
+    return redirect('backup_manager')
+
+
+@login_required
+def backup_download_view(request, filename):
+    """
+    Securely serves a backup .zip file from the designated folder as an attachment.
+    """
+    if not is_admin_user(request.user):
+        raise Http404("Permission denied")
+
+    if '..' in filename or '/' in filename or '\\' in filename:
+        raise Http404("Invalid file path")
+
+    folder = get_backup_destination_folder()
+    file_path = os.path.join(folder, filename)
+
+    if not os.path.exists(file_path) or not os.path.isfile(file_path):
+        raise Http404("Backup file not found")
+
+    return FileResponse(open(file_path, 'rb'), as_attachment=True, filename=filename)
+
+
+@login_required
+def backup_delete_view(request, filename):
+    """
+    Deletes a backup archive from the designated folder.
+    """
+    if not is_admin_user(request.user):
+        messages.error(request, "Permission denied.")
+        return redirect('dashboard')
+
+    if request.method == 'POST':
+        if '..' in filename or '/' in filename or '\\' in filename:
+            messages.error(request, "Invalid filename.")
+            return redirect('backup_manager')
+
+        folder = get_backup_destination_folder()
+        file_path = os.path.join(folder, filename)
+
+        if os.path.exists(file_path) and os.path.isfile(file_path):
+            try:
+                os.remove(file_path)
+                AuditLog.objects.create(
+                    username=request.user.username,
+                    full_name=request.user.get_full_name(),
+                    action="DELETE",
+                    table_affected="backups",
+                    record_ref=filename,
+                    notes=f"Deleted backup archive {filename} from {folder}"
+                )
+                messages.success(request, f"Backup archive '{filename}' deleted.")
+            except Exception as e:
+                messages.error(request, f"Could not delete backup file: {e}")
+        else:
+            messages.error(request, f"Backup file '{filename}' does not exist.")
+
+    return redirect('backup_manager')
 

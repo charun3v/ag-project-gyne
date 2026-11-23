@@ -36,7 +36,7 @@ def record_patient_opened(user, mr_no):
 
     try:
         ensure_recent_patient_table()
-        now_str = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
+        now_str = timezone.now().strftime('%Y-%m-%d %H:%M:%S.%f')
         with connection.cursor() as cursor:
             # SQLite 3.24+ atomic upsert
             cursor.execute("""
@@ -66,7 +66,7 @@ def get_user_recent_mr_nos(user, limit=15):
                     FROM tblUserRecentPatients r
                     JOIN tblPtDetails p ON r.MR_No = p.MR_No
                     WHERE r.user_id = %s AND p.Soft_Deleted = 0
-                    ORDER BY r.last_accessed DESC
+                    ORDER BY r.last_accessed DESC, r.id DESC
                     LIMIT %s
                 """, [user.id, limit])
                 rows = cursor.fetchall()

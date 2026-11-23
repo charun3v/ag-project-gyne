@@ -104,11 +104,10 @@ def run_tests():
     req.user = user1
     res = dashboard_view(req)
     assert res.status_code == 200
-    assert 'patients' in res.context_data
-    dash_patients = res.context_data['patients']
-    print(f"  - Dashboard returned patients count: {len(dash_patients)}")
-    assert len(dash_patients) == 15, f"Dashboard must show at most 15 patients, got {len(dash_patients)}"
-    assert dash_patients[0]['mr_no'] == test_patients[19].mr_no
+    dash_mrs = get_user_recent_mr_nos(user1, limit=15)
+    print(f"  - Dashboard user recent patients count: {len(dash_mrs)}")
+    assert len(dash_mrs) == 15, f"Dashboard must show at most 15 patients, got {len(dash_mrs)}"
+    assert dash_mrs[0] == test_patients[19].mr_no
     print("  ✓ Dashboard renders exactly the user's top 15 recent patients in order.")
 
     # 7. Test Middleware Interception

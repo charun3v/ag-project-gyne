@@ -53,6 +53,7 @@
         {% endif %}
         {% if IS_ADMIN %}
         <a href="{% url 'lookup_manager_default' %}" class="btn-access" style="color: #003366; font-weight: bold;">⚙️ Dropdown Options</a>
+        <a href="{% url 'backup_manager' %}" class="btn-access" style="color: #003366; font-weight: bold;" title="One-Click Backup & Non-Destructive Database Update">💾 Backup & Restore</a>
         {% endif %}
         <div style="flex-grow: 1;"></div>
         <span style="font-size: 11px; color: #555555; margin-right: 6px;">{{ "now"|date:"D, d M Y" }}</span>
