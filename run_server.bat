@@ -11,5 +11,9 @@ echo.
 echo Server is running. Keep this window open while using the application.
 echo Press Ctrl+C to stop the server.
 echo.
-.\venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000
+if exist ".\venv_new\Scripts\python.exe" (
+    .\venv_new\Scripts\python.exe manage.py runserver 127.0.0.1:8000
+) else (
+    .\venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000
+)
 pause

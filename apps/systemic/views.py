@@ -309,9 +309,9 @@ def nact_form_view(request, mr_no, course_id=None):
             return redirect('ebrt_router', mr_no=patient.mr_no)
         return redirect('nact_edit', mr_no=patient.mr_no, course_id=course.nact_course_id)
 
-    if course:
+    if course and course.pk:
         resequence_nact_cycles(course)
-    cycles = course.cycles.all().order_by('cycle_date', 'nact_cycle_id').prefetch_related('drugs__chemo_agent', 'drugs__dose_unit', 'drugs__chemo_route') if course else []
+    cycles = course.cycles.all().order_by('cycle_date', 'nact_cycle_id').prefetch_related('drugs__chemo_agent', 'drugs__dose_unit', 'drugs__chemo_route') if (course and course.pk) else []
 
     from core.compliance import get_compliance_context
 
@@ -671,9 +671,9 @@ def adjuvant_form_view(request, mr_no, course_id=None):
             return redirect('followup_list', mr_no=patient.mr_no)
         return redirect('adjuvant_edit', mr_no=patient.mr_no, course_id=course.adjuvant_course_id)
 
-    if course:
+    if course and course.pk:
         resequence_adjuvant_cycles(course)
-    cycles = course.cycles.all().order_by('cycle_date', 'adjuvant_cycle_id').prefetch_related('drugs__chemo_agent', 'drugs__dose_unit', 'drugs__chemo_route') if course else []
+    cycles = course.cycles.all().order_by('cycle_date', 'adjuvant_cycle_id').prefetch_related('drugs__chemo_agent', 'drugs__dose_unit', 'drugs__chemo_route') if (course and course.pk) else []
 
     from core.compliance import get_compliance_context
 
@@ -961,9 +961,9 @@ def concurrent_form_view(request, mr_no, course_id=None):
         messages.success(request, f"Concurrent chemotherapy course for {patient.pt_name} saved.")
         return redirect('systemic_hub', mr_no=patient.mr_no)
 
-    if course:
+    if course and course.pk:
         resequence_concurrent_cycles(course)
-    cycles = course.cycles.all().order_by('cycle_date', 'conc_chemo_cycle_id').prefetch_related('drugs__chemo_agent', 'drugs__dose_unit') if course else []
+    cycles = course.cycles.all().order_by('cycle_date', 'conc_chemo_cycle_id').prefetch_related('drugs__chemo_agent', 'drugs__dose_unit') if (course and course.pk) else []
 
     return render(request, 'systemic/concurrent_form.html', {
         'patient': patient,

@@ -103,7 +103,7 @@ class BrachySessionForm(forms.ModelForm):
             from core.lookup_defaults import get_default_lookup_id
             self.fields['packing_adequate'].initial = True
             self.fields['imaging_done'].initial = True
-            self.fields['session_number'].initial = (self.course.sessions.count() + 1) if self.course else 1
+            self.fields['session_number'].initial = (self.course.sessions.count() + 1) if (self.course and self.course.pk) else 1
             self.fields['fractions_planned'].initial = 1
 
             # Default 1: Image Guidance
@@ -167,7 +167,7 @@ class BrachySessionForm(forms.ModelForm):
 
             # Chronology check with other sessions in the same course
             course = getattr(self, 'course', None) or getattr(self.instance, 'brachy_course', None)
-            if course:
+            if course and course.pk:
                 s_num = cleaned_data.get('session_number') or getattr(self.instance, 'session_number', 1)
 
                 # Prior sessions (e.g. Session 1 when evaluating Session 2):

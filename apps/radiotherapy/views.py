@@ -697,7 +697,7 @@ def brachy_form_view(request, mr_no, course_id=None):
             return redirect('brachy_edit', mr_no=patient.mr_no, course_id=course.brachy_course_id)
         return redirect('adjuvant_router', mr_no=patient.mr_no)
 
-    sessions = course.sessions.all().prefetch_related('fractions', 'applicator', 'image_guidance').order_by('session_number') if course else []
+    sessions = course.sessions.all().prefetch_related('fractions', 'applicator', 'image_guidance').order_by('session_number') if (course and course.pk) else []
 
     # Get linked or first EBRT course for sidebar auto-population
     linked_ebrt = course.linked_ebrt_course if (course and course.linked_ebrt_course) else ebrt_courses.first()
@@ -716,7 +716,7 @@ def brachy_form_view(request, mr_no, course_id=None):
     ab_rectum = course.alpha_beta_rectum if course else 3.0
     ab_sigmoid = course.alpha_beta_sigmoid if course else 3.0
 
-    if course:
+    if course and course.pk:
         for s in sessions:
             for fx in s.fractions.all().order_by('fraction_number_in_session', 'overall_fraction_number'):
                 d_del = fx.dose_delivered_gy or fx.prescribed_dose_gy or 0.0
