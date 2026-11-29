@@ -4,6 +4,7 @@ import shutil
 from datetime import date
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth.models import User
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
 from django.http import HttpResponse, HttpResponseBadRequest, FileResponse, Http404
@@ -34,7 +35,12 @@ def login_view(request):
     if request.method == 'POST':
         u = request.POST.get('username', '').strip()
         p = request.POST.get('password', '').strip()
-        user = authenticate(request, username=u, password=p)
+        
+        # Case-insensitive lookup to support 'Admin', 'admin', 'N3v', etc.
+        user_match = User.objects.filter(username__iexact=u).first()
+        lookup_username = user_match.username if user_match else u
+        
+        user = authenticate(request, username=lookup_username, password=p)
         if user is not None:
             login(request, user)
             messages.success(request, f"Welcome back, {user.first_name or user.username}!")
