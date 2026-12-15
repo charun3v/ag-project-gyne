@@ -33,10 +33,18 @@ def app_branding(request):
     except Exception:
         pass
 
+    pending_approvals_count = 0
+    if is_admin:
+        try:
+            from core.models import UserProfile
+            pending_approvals_count = UserProfile.objects.filter(is_approved=False).count()
+        except Exception:
+            pass
+
     return {
-        'APP_DEPARTMENT': 'Radiation Oncology',
+        'APP_DEPARTMENT': 'Gynae Oncology Database',
         'APP_INSTITUTION': 'Kidwai Memorial Institute of Oncology',
-        'APP_TITLE': 'Radiation Oncology - Kidwai Memorial Institute of Oncology',
+        'APP_TITLE': 'Gynae Oncology Database - Kidwai Memorial Institute of Oncology',
         'APP_VERSION': 'v1.1 (Django Migration)',
         'CURRENT_ROLE': role_obj,
         'IS_ADMIN': is_admin,
@@ -45,4 +53,5 @@ def app_branding(request):
         'CAN_EXPORT_DATA': can_exp,
         'CAN_MANAGE_ROLES': can_roles,
         'PRIMARY_SITES_LIST': primary_sites,
+        'PENDING_APPROVALS_COUNT': pending_approvals_count,
     }

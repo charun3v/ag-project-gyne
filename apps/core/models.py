@@ -36,17 +36,42 @@ class Role(models.Model):
         return self.role_name
 
 
+PREFIX_CHOICES = [
+    ('Dr.', 'Dr.'),
+    ('Mr', 'Mr'),
+    ('Mrs', 'Mrs'),
+    ('Miss', 'Miss'),
+]
+
+
 class UserProfile(models.Model):
-    """Extends Django auth.User with Access tblUsers fields."""
+    """Extends Django auth.User with Access tblUsers fields and Admin approval tracking."""
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='profile')
+    prefix = models.CharField(max_length=20, choices=PREFIX_CHOICES, default='Dr.', blank=True, null=True)
     role = models.ForeignKey(Role, on_delete=models.SET_NULL, null=True, blank=True, related_name='users')
     user_level = models.CharField(max_length=50, blank=True, null=True)
     failed_login_count = models.IntegerField(default=0)
     locked_until = models.DateTimeField(null=True, blank=True)
     last_failed_login = models.DateTimeField(null=True, blank=True)
+    is_approved = models.BooleanField(default=True, db_index=True, verbose_name="Approved by Admin")
+    approved_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='approved_user_profiles',
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = 'tblUsers'
+
+    @property
+    def display_name(self):
+        prefix_str = f"{self.prefix} " if self.prefix else ""
+        if self.user.first_name:
+            return f"{prefix_str}{self.user.first_name}".strip()
+        return f"{prefix_str}{self.user.username}".strip()
 
     def __str__(self):
         return f"{self.user.username} ({self.role.role_name if self.role else 'No Role'})"

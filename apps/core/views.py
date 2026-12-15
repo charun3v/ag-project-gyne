@@ -1,4 +1,5 @@
 import csv
+import json
 import os
 import shutil
 from datetime import date
@@ -7,9 +8,10 @@ from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.models import User
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
-from django.http import HttpResponse, HttpResponseBadRequest, FileResponse, Http404
+from django.http import HttpResponse, HttpResponseBadRequest, FileResponse, Http404, JsonResponse
 from django.utils import timezone
-from django.db.models import Count
+from django.db import transaction
+from django.db.models import Count, Q
 
 from core.models import ApprovalAudit, AuditLog
 from core.permissions import (
@@ -35,19 +37,140 @@ def login_view(request):
     if request.method == 'POST':
         u = request.POST.get('username', '').strip()
         p = request.POST.get('password', '').strip()
-        
+
         # Case-insensitive lookup to support 'Admin', 'admin', 'N3v', etc.
         user_match = User.objects.filter(username__iexact=u).first()
         lookup_username = user_match.username if user_match else u
-        
+
         user = authenticate(request, username=lookup_username, password=p)
         if user is not None:
+            profile = getattr(user, 'profile', None)
+            if profile and not profile.is_approved:
+                messages.warning(
+                    request,
+                    "Your account is awaiting Admin approval. Please wait for Admin approval before logging in."
+                )
+                return render(request, 'core/login.html')
             login(request, user)
             messages.success(request, f"Welcome back, {user.first_name or user.username}!")
             return redirect('dashboard')
         else:
+            # Distinguish pending-approval / inactive accounts from wrong password
+            if user_match and user_match.check_password(p):
+                profile = getattr(user_match, 'profile', None)
+                if profile and not profile.is_approved:
+                    messages.warning(
+                        request,
+                        "Your account is awaiting Admin approval. Please wait for Admin approval before logging in."
+                    )
+                    return render(request, 'core/login.html')
+                elif not user_match.is_active:
+                    messages.error(
+                        request,
+                        "Your account is deactivated. Please contact an Administrator."
+                    )
+                    return render(request, 'core/login.html')
+
             messages.error(request, "Invalid username or password. Please verify credentials.")
     return render(request, 'core/login.html')
+
+
+def register_account_view(request):
+    """
+    Public registration page accessible from the Login screen.
+    Creates an inactive, unapproved account (is_active=False, is_approved=False)
+    requiring Administrator review & approval before the user can log in.
+    """
+    if request.user.is_authenticated:
+        return redirect('dashboard')
+
+    from core.models import Role, UserProfile, PREFIX_CHOICES
+
+    prefixes = [p[0] for p in PREFIX_CHOICES]
+    roles = Role.objects.filter(is_active=True).exclude(
+        role_name__iexact='Admin'
+    ).exclude(
+        role_name__iexact='SubAdmin'
+    ).order_by('display_order', 'role_name')
+
+    if request.method == 'POST':
+        prefix = request.POST.get('prefix', 'Dr.').strip()
+        if prefix not in prefixes:
+            prefix = 'Dr.'
+        first_name = request.POST.get('first_name', '').strip()
+        username = request.POST.get('username', '').strip()
+        password = request.POST.get('password', '').strip()
+        confirm_password = request.POST.get('confirm_password', '').strip()
+        role_id = request.POST.get('role_id', '').strip()
+
+        errors = []
+        if not first_name:
+            errors.append("Full Name is required.")
+        if not username:
+            errors.append("Username / Login ID is required.")
+        elif ' ' in username:
+            errors.append("Username cannot contain spaces.")
+        if not password:
+            errors.append("Password is required.")
+        elif len(password) < 6:
+            errors.append("Password must be at least 6 characters long.")
+        if password != confirm_password:
+            errors.append("Passwords do not match. Please retype carefully.")
+        if username and User.objects.filter(username__iexact=username).exists():
+            errors.append(f"Username '{username}' already exists. Please choose a different username.")
+
+        if errors:
+            for err in errors:
+                messages.error(request, err)
+            return render(request, 'core/register_account.html', {
+                'prefixes': prefixes,
+                'roles': roles,
+                'selected_prefix': prefix,
+                'first_name': first_name,
+                'username': username,
+                'selected_role_id': int(role_id) if role_id.isdigit() else None,
+            })
+
+        role_obj = Role.objects.filter(role_id=role_id, is_active=True).first() if role_id.isdigit() else None
+        if not role_obj or role_obj.role_name.strip().lower() in ('admin', 'subadmin'):
+            role_obj = Role.objects.filter(role_name__icontains='Resident', is_active=True).first() or roles.first()
+
+        with transaction.atomic():
+            new_user = User.objects.create_user(
+                username=username,
+                first_name=first_name,
+                password=password,
+                is_active=False,
+                is_staff=False,
+                is_superuser=False,
+            )
+            UserProfile.objects.create(
+                user=new_user,
+                prefix=prefix,
+                role=role_obj,
+                user_level=role_obj.role_name if role_obj else 'Standard',
+                is_approved=False,
+            )
+            AuditLog.objects.create(
+                username=new_user.username,
+                full_name=f"{prefix} {first_name}".strip(),
+                action="REGISTER",
+                table_affected="tblUsers",
+                record_ref=f"User:{new_user.username}",
+                notes=f"Self-registered account for {prefix} {first_name} (Requested role: {role_obj.role_name if role_obj else 'None'}). Pending Admin approval."
+            )
+
+        messages.success(
+            request,
+            "Account registration submitted successfully! Please wait for Admin approval before logging in."
+        )
+        return redirect('login')
+
+    return render(request, 'core/register_account.html', {
+        'prefixes': prefixes,
+        'roles': roles,
+        'selected_prefix': 'Dr.',
+    })
 
 def logout_view(request):
     logout(request)
@@ -443,6 +566,7 @@ def user_list_view(request):
     selected_role = request.GET.get('role', 'all').strip()
     selected_status = request.GET.get('status', 'all').strip()
     search_query = request.GET.get('q', '').strip()
+    pending_approvals_count = UserProfile.objects.filter(is_approved=False).count()
 
     return render(request, 'core/user_list.html', {
         'users': users,
@@ -450,6 +574,8 @@ def user_list_view(request):
         'selected_role': selected_role,
         'selected_status': selected_status,
         'search_query': search_query,
+        'pending_approvals_count': pending_approvals_count,
+        'is_admin': is_admin_user(request.user),
     })
 
 @login_required
@@ -460,12 +586,14 @@ def user_form_view(request, user_id=None):
         return redirect('dashboard')
 
     from django.contrib.auth.models import User
-    from core.models import Role, UserProfile, AuditLog
+    from core.models import Role, UserProfile, AuditLog, PREFIX_CHOICES
 
     edit_user = get_object_or_404(User, id=user_id) if user_id else None
     roles = Role.objects.filter(is_active=True)
+    prefixes = [p[0] for p in PREFIX_CHOICES]
 
     if request.method == 'POST':
+        prefix = request.POST.get('prefix', 'Dr.').strip()
         username = request.POST.get('username', '').strip()
         first_name = request.POST.get('first_name', '').strip()
         last_name = request.POST.get('last_name', '').strip()
@@ -478,10 +606,10 @@ def user_form_view(request, user_id=None):
         if not edit_user:
             if not username or not password:
                 messages.error(request, "Username and Password are required to create a new user.")
-                return render(request, 'core/user_form.html', {'roles': roles, 'edit_user': edit_user})
-            if User.objects.filter(username=username).exists():
+                return render(request, 'core/user_form.html', {'roles': roles, 'prefixes': prefixes, 'edit_user': edit_user})
+            if User.objects.filter(username__iexact=username).exists():
                 messages.error(request, f"User with username '{username}' already exists.")
-                return render(request, 'core/user_form.html', {'roles': roles, 'edit_user': edit_user})
+                return render(request, 'core/user_form.html', {'roles': roles, 'prefixes': prefixes, 'edit_user': edit_user})
 
             new_user = User.objects.create_user(
                 username=username,
@@ -493,7 +621,15 @@ def user_form_view(request, user_id=None):
                 is_staff=is_staff
             )
             role = Role.objects.filter(role_id=role_id).first() if role_id else None
-            UserProfile.objects.create(user=new_user, role=role, user_level=role.role_name if role else 'Standard')
+            UserProfile.objects.create(
+                user=new_user,
+                prefix=prefix if prefix in prefixes else 'Dr.',
+                role=role,
+                user_level=role.role_name if role else 'Standard',
+                is_approved=True,
+                approved_by=request.user,
+                approved_at=timezone.now(),
+            )
 
             AuditLog.objects.create(
                 username=request.user.username,
@@ -517,8 +653,14 @@ def user_form_view(request, user_id=None):
 
             role = Role.objects.filter(role_id=role_id).first() if role_id else None
             profile, _ = UserProfile.objects.get_or_create(user=edit_user)
+            if prefix in prefixes:
+                profile.prefix = prefix
             profile.role = role
             profile.user_level = role.role_name if role else 'Standard'
+            if is_active and not profile.is_approved and is_admin_user(request.user):
+                profile.is_approved = True
+                profile.approved_by = request.user
+                profile.approved_at = timezone.now()
             profile.save()
 
             AuditLog.objects.create(
@@ -535,7 +677,86 @@ def user_form_view(request, user_id=None):
     return render(request, 'core/user_form.html', {
         'edit_user': edit_user,
         'roles': roles,
+        'prefixes': prefixes,
     })
+
+
+@login_required
+def user_approve_view(request, user_id):
+    """
+    Admin-only review & approval for self-registered pending user accounts.
+    Allows verifying details and adjusting the assigned Role before activating login.
+    """
+    if not is_admin_user(request.user):
+        messages.error(request, "Access denied. Only Administrators can approve pending user accounts.")
+        return redirect('dashboard')
+
+    from django.contrib.auth.models import User
+    from core.models import Role, UserProfile, AuditLog, PREFIX_CHOICES
+
+    target_user = get_object_or_404(User, id=user_id)
+    profile, _ = UserProfile.objects.get_or_create(user=target_user)
+    roles = Role.objects.filter(is_active=True).order_by('display_order', 'role_name')
+    prefixes = [p[0] for p in PREFIX_CHOICES]
+
+    if request.method == 'POST':
+        prefix = request.POST.get('prefix', profile.prefix or 'Dr.').strip()
+        fname = request.POST.get('first_name', target_user.first_name).strip()
+        role_id = request.POST.get('role_id', '').strip()
+
+        if fname:
+            target_user.first_name = fname
+
+        role_obj = Role.objects.filter(role_id=role_id, is_active=True).first() if role_id.isdigit() else profile.role
+        if not role_obj:
+            role_obj = profile.role
+
+        orig_role = profile.role.role_name if profile.role else 'None'
+
+        with transaction.atomic():
+            target_user.is_staff = bool(role_obj and role_obj.role_name.strip().lower() in ('admin', 'subadmin'))
+            target_user.is_active = True
+            target_user.save()
+
+            profile.prefix = prefix if prefix in prefixes else (profile.prefix or 'Dr.')
+            profile.role = role_obj
+            profile.user_level = role_obj.role_name if role_obj else 'Standard'
+            profile.is_approved = True
+            profile.approved_by = request.user
+            profile.approved_at = timezone.now()
+            profile.save()
+
+            AuditLog.objects.create(
+                username=request.user.username,
+                full_name=request.user.first_name,
+                action="APPROVE",
+                table_affected="tblUsers",
+                record_ref=f"User:{target_user.username}",
+                notes=(
+                    f"Admin {request.user.username} approved user {target_user.username} "
+                    f"({profile.display_name}) with role '{role_obj.role_name if role_obj else 'None'}' "
+                    f"(Requested: '{orig_role}')."
+                )
+            )
+
+        messages.success(
+            request,
+            f"User account '{profile.display_name}' ({target_user.username}) approved and activated with role '{role_obj.role_name if role_obj else 'None'}'."
+        )
+        next_url = request.POST.get('next') or request.GET.get('next') or ''
+        if next_url.startswith('/') and ('/users' in next_url or '/dashboard' in next_url or next_url == '/'):
+            return redirect(next_url)
+        return redirect('user_list')
+
+    next_url = request.GET.get('next') or request.META.get('HTTP_REFERER') or '/admin-panel/users/'
+    return render(request, 'core/user_approve_confirm.html', {
+        'target_user': target_user,
+        'profile': profile,
+        'roles': roles,
+        'prefixes': prefixes,
+        'next_url': next_url,
+    })
+
 
 @login_required
 def user_toggle_active_view(request, user_id):
@@ -551,6 +772,13 @@ def user_toggle_active_view(request, user_id):
     if target_user == request.user:
         messages.error(request, "You cannot deactivate your own account.")
         return redirect('user_list')
+
+    profile = getattr(target_user, 'profile', None)
+    if not target_user.is_active and profile and not profile.is_approved:
+        if not is_admin_user(request.user):
+            messages.error(request, "Pending accounts must be reviewed and approved by an Administrator.")
+            return redirect('user_list')
+        return redirect('user_approve', user_id=target_user.id)
 
     target_user.is_active = not target_user.is_active
     target_user.save()
@@ -1244,6 +1472,74 @@ def lookup_quick_default_view(request, category):
             messages.info(request, f"Default option cleared for {cfg['title']}.")
 
     return redirect('lookup_manager', category=category)
+
+
+@login_required
+def lookup_reorder_view(request, category):
+    """
+    AJAX endpoint for drag-and-drop reordering of lookup options.
+    Updates `display_order` sequentially inside an atomic transaction.
+    """
+    if not is_admin_user(request.user):
+        return JsonResponse({'success': False, 'error': "Access denied. Administrator privileges required."}, status=403)
+
+    if request.method != 'POST':
+        return JsonResponse({'success': False, 'error': "POST method required."}, status=405)
+
+    model, cfg = get_lookup_model(category)
+    if not model or not cfg:
+        return JsonResponse({'success': False, 'error': f"Invalid lookup category '{category}'."}, status=400)
+
+    try:
+        if request.body:
+            try:
+                data = json.loads(request.body.decode('utf-8'))
+            except (ValueError, UnicodeDecodeError):
+                data = {}
+        else:
+            data = {}
+        order_list = data.get('item_ids') or request.POST.getlist('item_ids[]') or request.POST.getlist('item_ids')
+    except Exception as e:
+        return JsonResponse({'success': False, 'error': f"Invalid request payload: {str(e)}"}, status=400)
+
+    if not order_list:
+        return JsonResponse({'success': False, 'error': "No item IDs provided for reordering."}, status=400)
+
+    pk_field = cfg['pk']
+    updated_count = 0
+
+    with transaction.atomic():
+        for index, raw_id in enumerate(order_list):
+            try:
+                item_pk = int(raw_id)
+            except (ValueError, TypeError):
+                continue
+
+            item = model.objects.filter(**{pk_field: item_pk}).first()
+            if item is None:
+                continue
+            new_order = index + 1
+            if getattr(item, 'display_order', None) != new_order:
+                item.display_order = new_order
+                item.save(update_fields=['display_order'])
+                updated_count += 1
+
+    AuditLog.objects.create(
+        username=request.user.username,
+        full_name=request.user.first_name,
+        action="UPDATE",
+        table_affected=cfg['table_name'],
+        record_ref=f"Reorder:{category}",
+        notes=f"Dynamically reordered {len(order_list)} options in {cfg['title']} via drag-and-drop."
+    )
+
+    return JsonResponse({
+        'success': True,
+        'message': f"Order for {cfg['title']} updated successfully.",
+        'category': category,
+        'count': len(order_list),
+        'updated_count': updated_count
+    })
 
 
 # --- Clinical Treatment Routing & Senior Consultant Sign-Off ---

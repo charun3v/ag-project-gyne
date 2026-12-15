@@ -6,6 +6,7 @@ urlpatterns = [
     path('dashboard/<str:mr_no>/', views.dashboard_view, name='patient_dashboard'),
     path('patients/<str:mr_no>/dashboard/', views.dashboard_view, name='patient_dashboard_alt'),
     path('login/', views.login_view, name='login'),
+    path('register/', views.register_account_view, name='register_account'),
     path('logout/', views.logout_view, name='logout'),
     path('export/', views.export_data_view, name='export_data'),
 
@@ -13,6 +14,7 @@ urlpatterns = [
     path('admin-panel/users/', views.user_list_view, name='user_list'),
     path('admin-panel/users/add/', views.user_form_view, name='user_create'),
     path('admin-panel/users/<int:user_id>/edit/', views.user_form_view, name='user_edit'),
+    path('admin-panel/users/<int:user_id>/approve/', views.user_approve_view, name='user_approve'),
     path('admin-panel/users/<int:user_id>/toggle/', views.user_toggle_active_view, name='user_toggle_active'),
 
     # Roles & Privileges Dashboard (RBAC Admin)
@@ -32,6 +34,7 @@ urlpatterns = [
     path('admin-panel/lookups/<str:category>/<str:item_id>/set-default/', views.lookup_set_default_view, name='lookup_set_default'),
     path('admin-panel/lookups/<str:category>/clear-default/', views.lookup_clear_default_view, name='lookup_clear_default'),
     path('admin-panel/lookups/<str:category>/quick-default/', views.lookup_quick_default_view, name='lookup_quick_default'),
+    path('admin-panel/lookups/<str:category>/reorder/', views.lookup_reorder_view, name='lookup_reorder'),
 
     # Treatment Routing & Formal Approval
     path('treatment/nact/<str:mr_no>/', views.nact_router_view, name='nact_router'),
