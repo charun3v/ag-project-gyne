@@ -66,7 +66,13 @@ A comprehensive, multidisciplinary clinical information and radiation oncology m
    python manage.py migrate
    ```
 
-6. **Run the development server**:
+6. **Load reference lookups & RBAC roles**:
+   ```bash
+   python manage.py sync_reference_lookups
+   ```
+   *(To update the Git fixture after modifying reference lookups or roles in Admin UI, run `python manage.py sync_reference_lookups --export`.)*
+
+7. **Run the development server**:
    ```bash
    python manage.py runserver 127.0.0.1:8000
    ```
