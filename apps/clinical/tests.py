@@ -9,11 +9,15 @@ from pypdf import PdfReader
 from clinical.models import (
     ClinicalHistory, ClinicalSVGFinding, ECOGScore, Encounter, EncounterType, SVGRegion,
 )
+from clinical.svg_generator import auto_populate_svg_from_encounter
 from investigations.models import EchocardiogramInvestigation, ImagingInvestigation, ImagingSite, ImagingType
 from patients.models import Patient
 from patients.pdf_summary import build_patient_summary_pdf
 from radiotherapy.models import (
-    AnaesthesiaType, ApplicatorType, BrachyCourse, BrachyImageGuidance, BrachySession, BrachySessionStatus, EBRTCourse,
+    AnaesthesiaType, ApplicatorType, BrachyCourse, BrachyImageGuidance, BrachySession, BrachySessionStatus, EBRTCourse, TreatmentCentre,
+)
+from systemic.models import (
+    ChemoAgent, ConcurrentChemoCourse, ConcurrentChemoCycle, ConcurrentChemoDrug, DoseUnit,
 )
 
 
@@ -266,9 +270,183 @@ class ClinicalAndPdfUpdatesTests(TestCase):
         # 4. Echocardiogram populated
         self.assertIn("58%", text)
         self.assertIn("Adequate cardiac reserve", text)
-        # 5. Pre-Brachy findings & investigations populated
+        # 5. Pre-Brachy findings & investigations populated cleanly without SVG zone names
+        self.assertIn("tumour 1.5 × 1.5 cm, no para, no rectal, no vaginal, no bladder involvement, tandem sounded 6 cm.", text)
         self.assertIn("Marked regression after EBRT", text)
         self.assertIn("Good partial response pre-brachy", text)
-        # 6. Application #2 clinical notes & SVG zones populated
+        # 6. Application #2 clinical notes populated, SVG zone names omitted everywhere
         self.assertIn("Further shrinkage at Application 2", text)
-        self.assertIn("Vag Cor Upper 1/3", text)
+        self.assertNotIn("Vag Cor Upper 1/3", text)
+        self.assertNotIn("Mapped IBS Zones", text)
+        self.assertNotIn("IBS SVG Zones", text)
+        # EBRT compact + no Sim date + Conc Chemo NO + full dd-mmm-yyyy dates
+        self.assertNotIn("Sim:", text)
+        self.assertIn("Radical, 3DCRT/IMRT: 45 Gy / 25 # from 10-Nov-2026 to 10-Dec-2026", text)
+        self.assertIn("Conc Chemo: NO", text)
+        self.assertIn("(13-Dec-2026 to 16-Dec-2026)", text)
+
+    def test_pdf_summary_compact_ebrt_conc_chemo_and_prebrachy_zero_sound(self):
+        outside = TreatmentCentre.objects.create(centre_id=2, centre_code="OUT", centre_name="Apollo Cancer Centre")
+        ebrt = EBRTCourse.objects.create(
+            patient=self.patient,
+            course_sequence=1,
+            total_dose_gy=45.0,
+            total_fractions=25,
+            dose_per_fraction_gy=1.8,
+            simulation_date=date(2026, 11, 5),
+            ebrt_start_date=date(2026, 11, 10),
+            ebrt_end_date=date(2026, 12, 10),
+            treatment_centre=outside,
+        )
+        cisplatin = ChemoAgent.objects.create(agent_id=1, agent_name="Cisplatin")
+        mg = DoseUnit.objects.create(unit_id=1, unit_name="mg")
+        conc = ConcurrentChemoCourse.objects.create(
+            patient=self.patient,
+            linked_ebrt_course=ebrt,
+            concurrent_received=True,
+            planned_cycles=5,
+            received_cycles=2,
+        )
+        c1 = ConcurrentChemoCycle.objects.create(course=conc, cycle_number=1, cycle_date=date(2026, 11, 12))
+        c2 = ConcurrentChemoCycle.objects.create(course=conc, cycle_number=2, cycle_date=date(2026, 11, 19))
+        ConcurrentChemoDrug.objects.create(cycle=c1, chemo_agent=cisplatin, dose=50.0, dose_unit=mg)
+        ConcurrentChemoDrug.objects.create(cycle=c2, chemo_agent=cisplatin, dose=45.0, dose_unit=mg)
+
+        preb = Encounter.objects.create(
+            patient=self.patient,
+            encounter_type=self.et_prebrachy,
+            encounter_date=date(2026, 12, 12),
+            tumour_size_cm=2.0,
+            tumour_size_2_cm=2.0,
+            tumour_size_3_cm=2.0,
+            parametrial_invasion=True,
+            para_left=True,
+            para_extent_left_cm=2.0,
+            rectal_invasion=False,
+            vaginal_invasion=False,
+            bladder_invasion=False,
+            tandem_sounded=False,
+            tandem_length_cm=0.0,
+            examination_findings="OS stenosed, difficult sounding",
+        )
+        ClinicalSVGFinding.objects.create(encounter=preb, region=SVGRegion.objects.get(region_code="Rectum"))
+
+        # Add enough imaging rows to ensure multi-page PDF output and verify header on every page
+        ct_type, _ = ImagingType.objects.get_or_create(imaging_type_id=2, defaults={"imaging_type_name": "CT"})
+        abd_site, _ = ImagingSite.objects.get_or_create(imaging_site_id=2, defaults={"imaging_site_name": "Abdomen"})
+        for idx in range(1, 14):
+            ImagingInvestigation.objects.create(
+                patient=self.patient,
+                imaging_date=date(2026, 10, min(28, idx)),
+                imaging_type=ct_type,
+                imaging_site=abd_site,
+                details=f"Serial baseline staging scan #{idx} with detailed nodal evaluation",
+                impression=f"Impression line #{idx}: Pelvic disease documented",
+            )
+
+        pdf_buf = build_patient_summary_pdf(self.patient)
+        reader = PdfReader(BytesIO(pdf_buf.getvalue()))
+        self.assertGreaterEqual(len(reader.pages), 2)
+        for pg in reader.pages:
+            pg_text = " ".join((pg.extract_text() or "").split())
+            self.assertIn(self.patient.mr_no, pg_text)
+            self.assertIn(self.patient.pt_name, pg_text)
+            self.assertIn("Female", pg_text)
+            self.assertIn(self.patient.phone, pg_text)
+        text = " ".join(_extract_pdf_text(pdf_buf.getvalue()).split())
+
+        self.assertNotIn("Sim:", text)
+        self.assertIn("Centre: Apollo Cancer Centre", text)
+        self.assertIn("1. Cisplatin 12-Nov-2026 - 50 mg", text)
+        self.assertIn("2. Cisplatin 19-Nov-2026 - 45 mg", text)
+        self.assertIn(
+            "tumour 2 × 2 × 2 cm, para left 2 cm, no rectal, no vaginal, no bladder involvement, tandem could not be sounded.",
+            text,
+        )
+        self.assertIn("Notes: OS stenosed, difficult sounding", text)
+        self.assertNotIn("Mapped IBS Zones", text)
+
+    def test_baseline_svg_multiple_saves_and_clear(self):
+        encounter = Encounter.objects.create(
+            patient=self.patient,
+            encounter_type=self.et_baseline,
+            encounter_date=date(2026, 11, 1),
+            ecog=self.ecog1,
+            tumour_size_cm=4.0,
+            rectal_invasion=True,
+            vaginal_invasion=True,
+            vaginal_extent="Upper 1/3",
+        )
+        save_url = reverse("save_diagram_findings", args=[encounter.clinical_id])
+        baseline_exam_url = reverse("examination_detail", args=[self.patient.mr_no, "baseline"])
+
+        # 1st save: Baseline must redirect back to /examination/baseline/, NOT pre-brachy
+        resp1 = self.client.post(save_url, {"marked_regions": "Rectum,Vag_Cor_U3"})
+        self.assertRedirects(resp1, baseline_exam_url)
+        self.assertEqual(
+            set(encounter.active_svg_findings.values_list("region__region_code", flat=True)),
+            {"Rectum", "Vag_Cor_U3"},
+        )
+
+        # 2nd save: add Vag_Sag_U3 and unmark Rectum; check duplicate input is deduplicated
+        resp2 = self.client.post(save_url, {"marked_regions": "Vag_Cor_U3,Vag_Sag_U3,Vag_Sag_U3"})
+        self.assertRedirects(resp2, baseline_exam_url)
+        self.assertEqual(
+            set(encounter.active_svg_findings.values_list("region__region_code", flat=True)),
+            {"Vag_Cor_U3", "Vag_Sag_U3"},
+        )
+        self.assertTrue(
+            encounter.svg_findings.filter(region__region_code="Rectum", soft_deleted=True).exists()
+        )
+
+        # 3rd save: clear all marks -> must stay cleared even after re-saving examination_detail
+        resp3 = self.client.post(save_url, {"marked_regions": ""})
+        self.assertRedirects(resp3, baseline_exam_url)
+        self.assertEqual(encounter.active_svg_findings.count(), 0)
+
+        resp_exam = self.client.post(baseline_exam_url, {
+            "encounter_date": "2026-11-01",
+            "ecog_id": str(self.ecog1.ecog_id),
+            "tumour_size_cm": "3.5",
+            "vaginal_invasion": "1",
+            "vaginal_extent": "Lower 2/3",
+            "rectal_invasion": "0",
+        })
+        self.assertEqual(resp_exam.status_code, 302)
+        self.assertEqual(encounter.active_svg_findings.count(), 0)
+
+        # Auto-populate with force_overwrite=True clears stale active marks and applies new ones
+        ClinicalSVGFinding.objects.filter(
+            encounter=encounter, region__region_code="Rectum"
+        ).update(soft_deleted=False)
+        encounter.refresh_from_db()
+        auto_populate_svg_from_encounter(encounter, force_overwrite=True)
+        active_codes = set(encounter.active_svg_findings.values_list("region__region_code", flat=True))
+        self.assertNotIn("Rectum", active_codes)
+        self.assertIn("Vag_Cor_L3", active_codes)
+
+    def test_return_to_patient_dashboard_button_across_pages(self):
+        encounter = Encounter.objects.create(
+            patient=self.patient,
+            encounter_type=self.et_baseline,
+            encounter_date=date(2026, 11, 1),
+        )
+        patient_dash_url = reverse("patient_dashboard", args=[self.patient.mr_no])
+
+        # On the patient dashboard itself, do not show "Return to Patient Dashboard"
+        dash_resp = self.client.get(patient_dash_url)
+        self.assertEqual(dash_resp.status_code, 200)
+        self.assertNotContains(dash_resp, "Return to Patient Dashboard")
+
+        # Across patient pages, show the button linking back to patient_dashboard
+        for url in [
+            reverse("history_detail", args=[self.patient.mr_no]),
+            reverse("examination_detail", args=[self.patient.mr_no, "baseline"]),
+            reverse("ibs_diagram", args=[encounter.clinical_id]),
+            reverse("investigations_hub", args=[self.patient.mr_no]),
+            reverse("radiotherapy_hub", args=[self.patient.mr_no]),
+        ]:
+            resp = self.client.get(url)
+            self.assertEqual(resp.status_code, 200, url)
+            self.assertContains(resp, "Return to Patient Dashboard")
+            self.assertContains(resp, patient_dash_url)

@@ -24,14 +24,11 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib import colors
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.platypus import (
-    SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak, KeepTogether, HRFlowable
+    BaseDocTemplate, Frame, NextPageTemplate, PageTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak, KeepTogether, HRFlowable
 )
 from reportlab.pdfgen import canvas
 
 from patients.models import Patient
-
-
-from clinical.svg_generator import get_svg_drawing_flowable
 
 class NumberedCanvas(canvas.Canvas):
     """
@@ -59,18 +56,54 @@ class NumberedCanvas(canvas.Canvas):
         self.setFont("Helvetica-Bold", 8)
         self.setFillColor(colors.HexColor("#003366"))
 
-        # Running header on page 2 and beyond
+        # Running header on page 2 and beyond (patient details header card on every subsequent page)
         if self._pageNumber > 1:
-            self.drawString(28, 815, "RADIATION ONCOLOGY  |  KIDWAI MEMORIAL INSTITUTE OF ONCOLOGY")
+            self.setFont("Helvetica-Bold", 7.5)
+            self.setFillColor(colors.HexColor("#003366"))
+            self.drawString(28, 822, "RADIATION ONCOLOGY  |  KIDWAI MEMORIAL INSTITUTE OF ONCOLOGY")
+            self.setFont("Helvetica", 7.5)
+            self.setFillColor(colors.HexColor("#555555"))
+            self.drawRightString(567, 822, "Gynaecological Oncology — Clinical Summary")
+
+            # Boxed Patient Details Banner (x=28..567, y=786..817)
+            self.setFillColor(colors.HexColor("#f0f4f8"))
+            self.setStrokeColor(colors.HexColor("#b0c4de"))
+            self.setLineWidth(0.75)
+            self.rect(28, 786, 539, 31, stroke=1, fill=1)
+
             mr_no = getattr(self, '_patient_mr', '')
             pt_name = getattr(self, '_patient_name', '')
+            age_sex = getattr(self, '_patient_age_sex', '')
+            consultant = getattr(self, '_patient_consultant', '')
+            diag_short = getattr(self, '_patient_diag', '')
+            stage_short = getattr(self, '_patient_stage', '')
+            phone = getattr(self, '_patient_phone', '')
+
+            line1_left = f"Patient: {pt_name}"
+            if age_sex:
+                line1_left += f"   |   Age/Sex: {age_sex}"
+            if consultant:
+                line1_left += f"   |   Consultant: {consultant}"
+
+            self.setFont("Helvetica-Bold", 8)
+            self.setFillColor(colors.HexColor("#111111"))
+            self.drawString(34, 806, line1_left[:92])
             if mr_no:
-                self.setFont("Helvetica", 8)
-                self.setFillColor(colors.HexColor("#555555"))
-                self.drawRightString(567, 815, f"{pt_name} (MR: {mr_no}) — Clinical Summary")
-            self.setStrokeColor(colors.HexColor("#b0c0d0"))
-            self.setLineWidth(0.5)
-            self.line(28, 810, 567, 810)
+                self.setFont("Helvetica-Bold", 8.5)
+                self.setFillColor(colors.HexColor("#cc0000"))
+                self.drawRightString(561, 806, f"MR No: {mr_no}")
+
+            max_diag = 56
+            diag_disp = (diag_short[:max_diag - 3] + "...") if len(diag_short) > max_diag else diag_short
+            line2_left = f"Diagnosis: {diag_disp}"
+            if stage_short:
+                line2_left += f"   |   Stage: {stage_short}"
+
+            self.setFont("Helvetica", 7.5)
+            self.setFillColor(colors.HexColor("#222222"))
+            self.drawString(34, 793, line2_left[:96])
+            if phone:
+                self.drawRightString(561, 793, f"Ph: {phone}")
 
         # Running footer on every page
         self.setStrokeColor(colors.HexColor("#d0d0d0"))
@@ -104,6 +137,47 @@ def _format_encounter_summary_fields(enc):
     blad_s = "Inv" if enc.bladder_invasion else "Clear"
     org_inv = f"Rectal: {rect_s}; Vaginal: {vag_s}; Bladder: {blad_s}"
     return para_s, t_dim, org_inv
+
+
+def _format_prebrachy_compact(enc):
+    """Formats Pre-Brachy clinical findings concisely without SVG zone names."""
+    dims = [f"{d:g}" for d in [enc.tumour_size_cm, enc.tumour_size_2_cm, getattr(enc, 'tumour_size_3_cm', None)] if d is not None]
+    tumor_str = f"tumour {' × '.join(dims)} cm" if dims else "tumour size not recorded"
+
+    para_parts = []
+    if enc.parametrial_invasion or enc.para_left or enc.para_right:
+        if enc.para_left:
+            para_parts.append(f"para left {enc.para_extent_left_cm:g} cm" if enc.para_extent_left_cm is not None else "para left")
+        if enc.para_right:
+            para_parts.append(f"para right {enc.para_extent_right_cm:g} cm" if enc.para_extent_right_cm is not None else "para right")
+        if not para_parts:
+            para_parts.append("para involved")
+    else:
+        para_parts.append("no para")
+
+    rect_str = "rectal involvement" if enc.rectal_invasion else "no rectal"
+    if enc.vaginal_invasion:
+        vag_extra = []
+        if enc.vaginal_extent:
+            vag_extra.append(enc.vaginal_extent)
+        if enc.vaginal_distal_introitus_cm is not None:
+            vag_extra.append(f"{enc.vaginal_distal_introitus_cm:g} cm from introitus")
+        vag_str = f"vaginal involvement ({', '.join(vag_extra)})" if vag_extra else "vaginal involvement"
+    else:
+        vag_str = "no vaginal"
+    blad_str = "bladder involvement" if enc.bladder_invasion else "no bladder involvement"
+
+    if enc.tandem_length_cm is not None:
+        if enc.tandem_length_cm == 0:
+            sound_str = "tandem could not be sounded"
+        else:
+            sound_str = f"tandem sounded {enc.tandem_length_cm:g} cm"
+    elif enc.tandem_sounded:
+        sound_str = "tandem sounded"
+    else:
+        sound_str = "tandem sounding not recorded"
+
+    return f"{tumor_str}, {', '.join(para_parts)}, {rect_str}, {vag_str}, {blad_str}, {sound_str}"
 
 
 def _partition_prebrachy_investigations(patient, preb_enc, ebrt_courses, brachy_courses):
@@ -210,14 +284,20 @@ def build_patient_summary_pdf(patient):
     buffer = io.BytesIO()
 
     # A4 Dimensions: 595.27 x 841.89 pt. 28pt margins give 539.27pt printable width.
-    doc = SimpleDocTemplate(
+    doc = BaseDocTemplate(
         buffer,
         pagesize=A4,
         leftMargin=28,
         rightMargin=28,
         topMargin=28,
-        bottomMargin=36
+        bottomMargin=36,
     )
+    frame_first = Frame(doc.leftMargin, doc.bottomMargin, doc.width, A4[1] - 28 - 36, id='first')
+    frame_later = Frame(doc.leftMargin, doc.bottomMargin, doc.width, A4[1] - 62 - 36, id='later')
+    doc.addPageTemplates([
+        PageTemplate(id='First', frames=[frame_first], pagesize=A4),
+        PageTemplate(id='Later', frames=[frame_later], pagesize=A4),
+    ])
 
     styles = getSampleStyleSheet()
 
@@ -282,7 +362,7 @@ def build_patient_summary_pdf(patient):
         textColor=colors.HexColor("#111111")
     )
 
-    story = []
+    story = [NextPageTemplate('Later')]
 
     # ---------------------------------------------------------
     # 0. HEADER BANNER: Hospital / System & Title
@@ -742,64 +822,89 @@ def build_patient_summary_pdf(patient):
         for eb in ebrt_courses:
             eb_start = eb.ebrt_start_date.strftime('%d-%b-%Y') if eb.ebrt_start_date else "—"
             eb_end = eb.ebrt_end_date.strftime('%d-%b-%Y') if eb.ebrt_end_date else "—"
-            eb_dose = f"{eb.total_dose_gy or '—'} Gy"
-            eb_fx = f"{eb.total_fractions or '—'} fractions ({eb.dose_per_fraction_gy or '—'} Gy/#)"
+            eb_dose_val = f"{eb.total_dose_gy:g}" if eb.total_dose_gy is not None else "—"
+            eb_fx_val = f"{eb.total_fractions}" if eb.total_fractions is not None else "—"
 
             # EBRT OTT (inclusive of both dates: end - start + 1)
+            eb_ott_str = ""
             if eb.ebrt_start_date and eb.ebrt_end_date:
                 eb_days = (eb.ebrt_end_date - eb.ebrt_start_date).days + 1
-                eb_ott_str = f"<b>{eb_days} days</b> ({eb.ebrt_start_date.strftime('%d-%b')} to {eb.ebrt_end_date.strftime('%d-%b-%Y')})"
+                eb_ott_str = f" (OTT: <b>{eb_days} days</b>"
                 if eb.treatment_interrupted and eb.interruption_days:
-                    eb_ott_str += f" [{eb.interruption_days}d lost]"
-            else:
-                eb_ott_str = "—"
-            
-            # Check concurrent chemotherapy
-            conc_info = "None given"
-            conc_course = eb.concurrent_chemo_courses.first()
-            if conc_course and conc_course.concurrent_received:
-                agents_c = []
-                for cyc in conc_course.cycles.all():
-                    for drg in cyc.drugs.all():
-                        a_name = f"{drg.chemo_agent.agent_name} {drg.dose or ''}{drg.dose_unit.unit_name if drg.dose_unit else ''}"
-                        if a_name not in agents_c:
-                            agents_c.append(a_name)
-                conc_info = f"YES — {', '.join(agents_c) if agents_c else 'Concurrent Chemo'} ({conc_course.received_cycles} cycles delivered)"
+                    eb_ott_str += f", {eb.interruption_days}d lost"
+                eb_ott_str += ")"
 
-            sim_str = eb.simulation_date.strftime('%d-%b-%Y') if eb.simulation_date else "—"
             tech_str = str(eb.ebrt_technique) if eb.ebrt_technique else '3DCRT/IMRT'
             intent_str = str(eb.ebrt_intent) if eb.ebrt_intent else 'Radical'
             sites_str = ", ".join([s.ebrt_site.site_name for s in eb.sites.all()]) if eb.sites.exists() else "Whole Pelvis"
+
+            outside_centre_str = ""
+            if eb.treatment_centre:
+                c_code = (eb.treatment_centre.centre_code or "").strip().upper()
+                c_name = (eb.treatment_centre.centre_name or "").strip()
+                if c_code != "KMIO" and "kidwai" not in c_name.lower() and c_name:
+                    outside_centre_str = f" | <b>Centre:</b> {c_name}"
 
             eb_st = eb.get_treatment_status_display()
             if eb.compliance_reason:
                 eb_st += f" ({eb.compliance_reason.reason_name})"
 
+            ebrt_summary_line = (
+                f"{intent_str}, {tech_str}: <b>{eb_dose_val} Gy / {eb_fx_val} #</b> "
+                f"from {eb_start} to {eb_end}{eb_ott_str}{outside_centre_str} | "
+                f"Sites: {sites_str} | Status: <b>{eb_st}</b>"
+            )
+
+            # Check concurrent chemotherapy
+            conc_course = eb.concurrent_chemo_courses.filter(soft_deleted=False).first()
+            if not conc_course and ebrt_courses.count() == 1:
+                conc_course = patient.concurrent_chemo_courses.filter(
+                    soft_deleted=False, linked_ebrt_course__isnull=True
+                ).first()
+
+            if conc_course and conc_course.concurrent_received:
+                cyc_items = []
+                for idx, cyc in enumerate(conc_course.cycles.all().order_by('cycle_date', 'cycle_number'), 1):
+                    c_dt = cyc.cycle_date.strftime('%d-%b-%Y') if cyc.cycle_date else '—'
+                    drug_parts = []
+                    for drg in cyc.drugs.all():
+                        a_name = drg.chemo_agent.agent_name if drg.chemo_agent else "Chemo"
+                        if drg.dose is not None:
+                            d_val = f"{drg.dose:g}" if isinstance(drg.dose, (int, float)) else str(drg.dose)
+                            d_unit = drg.dose_unit.unit_name if drg.dose_unit else "mg"
+                            drug_parts.append(f"{a_name} {c_dt} - {d_val} {d_unit}")
+                        else:
+                            drug_parts.append(f"{a_name} {c_dt}")
+                    if drug_parts:
+                        cyc_items.append(f"{idx}. {', '.join(drug_parts)}")
+                    else:
+                        reg_fb = str(conc_course.chemo_regimen) if conc_course.chemo_regimen else "Concurrent Chemo"
+                        cyc_items.append(f"{idx}. {reg_fb} {c_dt}")
+                if cyc_items:
+                    conc_info = ";  ".join(cyc_items)
+                else:
+                    reg_fb = str(conc_course.chemo_regimen) if conc_course.chemo_regimen else "Concurrent Chemo"
+                    conc_info = f"YES — {reg_fb} ({conc_course.received_cycles} cycles)"
+            else:
+                conc_info = "NO"
+
             ebrt_rows = [
                 [
                     Paragraph(f"<strong>B. EBRT Course #{eb.course_sequence}:</strong>", table_cell_bold),
-                    Paragraph(f"<strong>Total Dose:</strong> {eb_dose} | <strong>Fractions:</strong> {eb_fx} | <strong>Technique:</strong> {tech_str} ({intent_str})", table_cell_style),
-                    Paragraph("<strong>Start Date:</strong>", table_cell_bold),
-                    Paragraph(eb_start, table_cell_style),
-                    Paragraph("<strong>End Date:</strong>", table_cell_bold),
-                    Paragraph(eb_end, table_cell_style),
+                    Paragraph(ebrt_summary_line, table_cell_style),
                 ],
                 [
-                    Paragraph("<strong>Planning & Chemo:</strong>", table_cell_bold),
-                    Paragraph(f"Sim: {sim_str} | Sites: {sites_str} | Chemo: {conc_info} | Status: <b>{eb_st}</b>", table_cell_style),
-                    Paragraph("<strong>EBRT OTT:</strong>", table_cell_bold),
-                    Paragraph(eb_ott_str, table_cell_style),
-                    "", ""
+                    Paragraph("<strong>Conc Chemo:</strong>", table_cell_bold),
+                    Paragraph(conc_info, table_cell_style),
                 ]
             ]
-            t_eb = Table(ebrt_rows, colWidths=[105, 160, 65, 75, 55, 79])
+            t_eb = Table(ebrt_rows, colWidths=[110, 429])
             t_eb.setStyle(TableStyle([
-                ('SPAN', (3, 1), (5, 1)),
                 ('BOX', (0, 0), (-1, -1), 0.5, colors.HexColor("#c0c8d0")),
                 ('INNERGRID', (0, 0), (-1, -1), 0.5, colors.HexColor("#e0e6ed")),
                 ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor("#f8faff")),
-                ('TOPPADDING', (0, 0), (-1, -1), 2),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+                ('TOPPADDING', (0, 0), (-1, -1), 2.5),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 2.5),
                 ('VALIGN', (0, 0), (-1, -1), 'TOP'),
             ]))
             story.append(t_eb)
@@ -815,21 +920,13 @@ def build_patient_summary_pdf(patient):
     if preb_enc or preb_imgs or preb_echos:
         preb_rows = []
         if preb_enc:
-            p_para, p_dim, p_org = _format_encounter_summary_fields(preb_enc)
             p_dt = preb_enc.encounter_date.strftime('%d-%b-%Y') if preb_enc.encounter_date else '—'
-            p_sound = f"{preb_enc.tandem_length_cm:g} cm" if preb_enc.tandem_length_cm is not None else ("Sounded" if preb_enc.tandem_sounded else "Not recorded")
-            p_notes = preb_enc.examination_findings.strip() if preb_enc.examination_findings else "—"
-            p_zones = [f.region.display_label for f in preb_enc.active_svg_findings if f.region]
-            p_zones_str = ", ".join(p_zones) if p_zones else "None marked"
+            p_body = _format_prebrachy_compact(preb_enc) + "."
+            if preb_enc.examination_findings and preb_enc.examination_findings.strip():
+                p_body += f"<br/><b>Notes:</b> {preb_enc.examination_findings.strip()}"
             preb_rows.append([
-                Paragraph("<strong>Pre-Brachy Exam:</strong>", table_cell_bold),
-                Paragraph(f"Date: {p_dt} | Residual Size: <b>{p_dim}</b> | Uterine Sound: <b>{p_sound}</b>", table_cell_style),
-                Paragraph("<strong>Parametrium / Invasion:</strong>", table_cell_bold),
-                Paragraph(f"Para: {p_para} | {p_org}", table_cell_style),
-            ])
-            preb_rows.append([
-                Paragraph("<strong>Pre-Brachy Notes &amp; Zones:</strong>", table_cell_bold),
-                Paragraph(f"Notes: {p_notes} | Mapped IBS Zones: {p_zones_str}", table_cell_style),
+                Paragraph(f"<strong>Pre-Brachy Exam ({p_dt}):</strong>", table_cell_bold),
+                Paragraph(p_body, table_cell_style),
                 "", ""
             ])
         if preb_imgs or preb_echos:
@@ -890,7 +987,7 @@ def build_patient_summary_pdf(patient):
             bc_end_str = last_brachy_date.strftime('%d-%b-%Y') if last_brachy_date else "—"
             if first_brachy_date and last_brachy_date:
                 bc_days = (last_brachy_date - first_brachy_date).days + 1
-                bc_ott_str = f"<b>{bc_days} days</b> ({first_brachy_date.strftime('%d-%b')} to {last_brachy_date.strftime('%d-%b-%Y')})"
+                bc_ott_str = f"<b>{bc_days} days</b> ({first_brachy_date.strftime('%d-%b-%Y')} to {last_brachy_date.strftime('%d-%b-%Y')})"
             else:
                 bc_ott_str = "—"
 
@@ -923,9 +1020,6 @@ def build_patient_summary_pdf(patient):
                             clin_parts.append(f"Size: {ce_dim}")
                         if ce.rectal_invasion or ce.vaginal_invasion or ce.bladder_invasion:
                             clin_parts.append(ce_org)
-                        ce_zones = [f.region.display_label for f in ce.active_svg_findings if f.region]
-                        if ce_zones:
-                            clin_parts.append(f"IBS SVG Zones: {', '.join(ce_zones)}")
                     if clin_parts:
                         app_clinical_notes.append(f"<b>App #{s.session_number} ({app_date}):</b> {' | '.join(clin_parts)}")
             app_desc = "; ".join(app_summaries) if app_summaries else "Applicators logged"
@@ -1254,11 +1348,16 @@ def build_patient_summary_pdf(patient):
                 story.append(Paragraph(s_html, table_cell_style))
                 story.append(Spacer(1, 2))
 
-    # Attach patient meta to canvas for running header
+    # Attach patient meta to canvas for running header on every page
     def make_canvas(*args, **kwargs):
         c = NumberedCanvas(*args, **kwargs)
         c._patient_mr = patient.mr_no
         c._patient_name = patient.pt_name
+        c._patient_age_sex = f"{patient.age or '—'} yrs / {patient.sex}"
+        c._patient_consultant = str(patient.primary_consultant) if patient.primary_consultant else "Unassigned"
+        c._patient_diag = full_diag_display
+        c._patient_stage = f"{stage_str} ({tnm_str})" if curr_diag else stage_str
+        c._patient_phone = f"{patient.phone}{' / ' + patient.phone_alternate if patient.phone_alternate else ''}"
         return c
 
     doc.build(story, canvasmaker=make_canvas)

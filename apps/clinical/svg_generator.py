@@ -149,6 +149,12 @@ def auto_populate_svg_from_encounter(encounter, user_username='system', force_ov
             codes_to_mark.add('Vag_Sag_U3')
 
     # Persist into ClinicalSVGFinding
+    if force_overwrite:
+        encounter.svg_findings.filter(soft_deleted=False).exclude(region__region_code__in=codes_to_mark).update(
+            soft_deleted=True,
+            last_modified_by=user_username,
+        )
+
     for code in codes_to_mark:
         region = SVGRegion.objects.filter(region_code=code).first()
         if not region:
@@ -191,7 +197,7 @@ def get_populated_svg_xml(encounter):
             for f in findings:
                 if f.region:
                     marked_codes.add(f.region.region_code)
-        else:
+        elif not encounter.svg_findings.exists():
             inferred = auto_populate_svg_from_encounter(encounter)
             marked_codes.update(inferred)
 

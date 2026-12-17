@@ -87,14 +87,35 @@ function onRegionClick(evt) {
     var region = this.getAttribute("data-region");
     if (!region) return;
 
-    if (markedRegions[region]) {
-        delete markedRegions[region];
-        this.classList.remove("region-marked");
-    } else {
+    var willMark = !markedRegions[region];
+    if (willMark) {
         markedRegions[region] = true;
-        this.classList.add("region-marked");
+    } else {
+        delete markedRegions[region];
+    }
+
+    var svg = document.getElementById("ibsSvg");
+    if (svg) {
+        var paths = svg.getElementsByTagName("path");
+        for (var i = 0; i < paths.length; i++) {
+            if (paths[i].getAttribute("data-region") === region) {
+                if (willMark) {
+                    paths[i].classList.add("region-marked");
+                } else {
+                    paths[i].classList.remove("region-marked");
+                }
+            }
+        }
+    } else {
+        this.classList.toggle("region-marked", willMark);
     }
     updateStatusDisplay();
+}
+
+function submitDiagramForm() {
+    updateStatusDisplay();
+    var form = document.getElementById("diagramForm");
+    if (form) form.submit();
 }
 
 function onRegionHover(evt) {
@@ -178,7 +199,6 @@ function setMarks(csvList) {
             if (paths[j].getAttribute("data-region") === code) {
                 markedRegions[code] = true;
                 paths[j].classList.add("region-marked");
-                break;
             }
         }
     }

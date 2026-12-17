@@ -628,9 +628,9 @@ def examination_detail_view(request, mr_no, enc_type='baseline'):
         encounter.last_modified_by = request.user.username
         encounter.save()
 
-        # Auto-populate SVG if requested or if no SVG findings currently exist
+        # Auto-populate SVG if requested or if diagram has never been initialized/modified
         from clinical.svg_generator import auto_populate_svg_from_encounter
-        if bool(request.POST.get('auto_populate_svg')) or not encounter.svg_findings.filter(soft_deleted=False).exists():
+        if bool(request.POST.get('auto_populate_svg')) or not encounter.svg_findings.exists():
             auto_populate_svg_from_encounter(encounter, user_username=request.user.username, force_overwrite=bool(request.POST.get('auto_populate_svg')))
 
         AuditLog.objects.create(
@@ -694,6 +694,16 @@ def examination_detail_view(request, mr_no, enc_type='baseline'):
     })
 
 
+def _resolve_enc_slug(encounter):
+    """Maps an Encounter's EncounterType to the examination URL slug without matching 'Pre-Treatment' as 'pre-brachy'."""
+    enc_type_name = encounter.encounter_type.encounter_type_name.lower() if (encounter and encounter.encounter_type) else ""
+    if 'post-nact' in enc_type_name or 'nact' in enc_type_name:
+        return 'post-nact'
+    if 'brachy' in enc_type_name:
+        return 'pre-brachy'
+    return 'baseline'
+
+
 @login_required
 def ibs_diagram_view(request, encounter_id):
     """Replicates IBS_Wrapper.html inside Access - Interactive pelvic diagram."""
@@ -704,13 +714,7 @@ def ibs_diagram_view(request, encounter_id):
     findings = encounter.svg_findings.filter(soft_deleted=False).select_related('region')
     initial_marks = ",".join([f.region.region_code for f in findings if f.region])
 
-    enc_type_name = encounter.encounter_type.encounter_type_name.lower() if encounter.encounter_type else ""
-    if 'post-nact' in enc_type_name or 'nact' in enc_type_name:
-        enc_slug = 'post-nact'
-    elif 'brachy' in enc_type_name:
-        enc_slug = 'pre-brachy'
-    else:
-        enc_slug = 'baseline'
+    enc_slug = _resolve_enc_slug(encounter)
 
     return_to = request.GET.get('return_to', '')
     fu_id = request.GET.get('fu_id', '')
@@ -737,15 +741,16 @@ def save_diagram_findings_view(request, encounter_id):
 
     if request.method == 'POST':
         marked_regions_str = request.POST.get('marked_regions', '').strip()
-        marked_codes = [c.strip() for c in marked_regions_str.split(',') if c.strip()]
+        marked_codes = list(dict.fromkeys(c.strip() for c in marked_regions_str.split(',') if c.strip()))
 
         # Deactivate previous findings not in the new list
         current_findings = {f.region.region_code: f for f in encounter.svg_findings.select_related('region')}
         
-        # Soft delete or remove deselected
+        # Soft delete deselected
         for code, f in current_findings.items():
-            if code not in marked_codes:
+            if code not in marked_codes and not f.soft_deleted:
                 f.soft_deleted = True
+                f.last_modified_by = request.user.username
                 f.save()
 
         # Add or reactivate selected
@@ -795,13 +800,7 @@ def save_diagram_findings_view(request, encounter_id):
                 return redirect('followup_edit', mr_no=patient.mr_no, followup_id=fu.filter(soft_deleted=False).first().follow_up_status_id)
             return redirect('followup_list', mr_no=patient.mr_no)
 
-        enc_type_name = encounter.encounter_type.encounter_type_name.lower() if encounter.encounter_type else ""
-        if 'post-nact' in enc_type_name or 'nact' in enc_type_name:
-            enc_slug = 'post-nact'
-        elif 'pre' in enc_type_name or 'brachy' in enc_type_name:
-            enc_slug = 'pre-brachy'
-        else:
-            enc_slug = 'baseline'
+        enc_slug = _resolve_enc_slug(encounter)
         return redirect('examination_detail', mr_no=patient.mr_no, enc_type=enc_slug)
 
     return redirect('ibs_diagram', encounter_id=encounter.clinical_id)
@@ -841,13 +840,7 @@ def auto_populate_svg_view(request, encounter_id):
             return redirect('followup_edit', mr_no=encounter.patient.mr_no, followup_id=fu_id)
         return redirect('followup_list', mr_no=encounter.patient.mr_no)
 
-    enc_type_name = encounter.encounter_type.encounter_type_name.lower() if encounter.encounter_type else ""
-    if 'post-nact' in enc_type_name or 'nact' in enc_type_name:
-        enc_slug = 'post-nact'
-    elif 'brachy' in enc_type_name:
-        enc_slug = 'pre-brachy'
-    else:
-        enc_slug = 'baseline'
+    enc_slug = _resolve_enc_slug(encounter)
     return redirect('examination_detail', mr_no=encounter.patient.mr_no, enc_type=enc_slug)
 
 
@@ -930,12 +923,7 @@ def auto_populate_previous_diagram_view(request, encounter_id):
         ).exclude(clinical_id=encounter.clinical_id).order_by('-encounter_date').first()
 
     # Determine enc_slug
-    if 'post-nact' in current_type_name or 'nact' in current_type_name:
-        enc_slug = 'post-nact'
-    elif 'brachy' in current_type_name:
-        enc_slug = 'pre-brachy'
-    else:
-        enc_slug = 'baseline'
+    enc_slug = _resolve_enc_slug(encounter)
 
     # Check if prior encounter has any SVG findings
     prior_findings = prior_encounter.svg_findings.filter(soft_deleted=False) if prior_encounter else None
