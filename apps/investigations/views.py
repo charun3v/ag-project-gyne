@@ -8,7 +8,8 @@ from core.models import AuditLog
 from clinical.models import Histology, Grade
 from investigations.models import (
     BloodInvestigation, PathologyInvestigation, ImagingInvestigation, MRIPelvisDetail, MRINodalStation,
-    MolecularInvestigation, MolecularResult, ImagingType, ImagingSite, PathSpecimen, PathBiopsySite,
+    MolecularInvestigation, MolecularResult, EchocardiogramInvestigation,
+    ImagingType, ImagingSite, PathSpecimen, PathBiopsySite,
     FNACSite, PathType, MolecularType, MolecularMarker, NodalStation, MRIOrganInvasionStatus
 )
 
@@ -21,6 +22,7 @@ def investigations_hub_view(request, mr_no):
     pathology_reports = patient.pathology_reports.filter(soft_deleted=False)
     imaging_studies = patient.imaging_studies.filter(soft_deleted=False).prefetch_related('pelvis_detail__nodal_stations')
     molecular_tests = patient.molecular_tests.filter(soft_deleted=False).prefetch_related('results__marker')
+    echo_studies = patient.echo_studies.filter(soft_deleted=False)
 
     active_tab = request.GET.get('tab', 'blood')
 
@@ -30,6 +32,7 @@ def investigations_hub_view(request, mr_no):
         'pathology_reports': pathology_reports,
         'imaging_studies': imaging_studies,
         'molecular_tests': molecular_tests,
+        'echo_studies': echo_studies,
         'active_tab': active_tab,
     })
 
@@ -510,6 +513,87 @@ def molecular_form_view(request, mr_no, molecular_id=None):
         'mol_types': mol_types,
         'specimens': specimens,
         'markers': markers,
+        'return_to': return_to,
+        'fu_id': fu_id,
+    })
+
+
+@login_required
+def echo_form_view(request, mr_no, echo_id=None):
+    """Echocardiogram entry form with Ejection Fraction (%) and clinical findings."""
+    patient = get_object_or_404(Patient, mr_no=mr_no)
+    echo = get_object_or_404(EchocardiogramInvestigation, echo_id=echo_id, patient=patient) if echo_id else None
+
+    if request.method == 'POST':
+        echo_date_raw = request.POST.get('echo_date', '').strip()
+        if not echo_date_raw:
+            messages.error(request, "Echocardiogram date is mandatory.")
+            return render(request, 'investigations/echo_form.html', {
+                'patient': patient,
+                'echo': echo,
+                'return_to': request.GET.get('return_to', '') or request.POST.get('return_to', ''),
+                'fu_id': request.GET.get('fu_id', '') or request.POST.get('fu_id', ''),
+            })
+
+        ef_raw = request.POST.get('ejection_fraction', '').strip()
+        ef_val = None
+        if ef_raw:
+            try:
+                ef_val = float(ef_raw)
+                if ef_val < 0 or ef_val > 100:
+                    messages.error(request, "Ejection Fraction must be between 0% and 100%.")
+                    return render(request, 'investigations/echo_form.html', {
+                        'patient': patient,
+                        'echo': echo,
+                        'return_to': request.GET.get('return_to', '') or request.POST.get('return_to', ''),
+                        'fu_id': request.GET.get('fu_id', '') or request.POST.get('fu_id', ''),
+                    })
+            except ValueError:
+                messages.error(request, "Please enter a valid numeric value for Ejection Fraction (%).")
+                return render(request, 'investigations/echo_form.html', {
+                    'patient': patient,
+                    'echo': echo,
+                    'return_to': request.GET.get('return_to', '') or request.POST.get('return_to', ''),
+                    'fu_id': request.GET.get('fu_id', '') or request.POST.get('fu_id', ''),
+                })
+
+        if not echo:
+            echo = EchocardiogramInvestigation(patient=patient, entered_by=request.user.username)
+
+        echo.echo_date = echo_date_raw
+        echo.lab_reference_no = request.POST.get('lab_reference_no', '').strip()
+        echo.ejection_fraction = ef_val
+        echo.findings = request.POST.get('findings', '').strip()
+        echo.last_modified_by = request.user.username
+        echo.save()
+
+        AuditLog.objects.create(
+            username=request.user.username,
+            full_name=request.user.first_name,
+            action="UPDATE" if echo_id else "INSERT",
+            table_affected="tblEchocardiogram",
+            record_ref=f"{patient.mr_no}-Echo#{echo.echo_id}",
+            notes=f"Saved echocardiogram (LVEF: {echo.ejection_fraction}%)" if echo.ejection_fraction is not None else "Saved echocardiogram"
+        )
+
+        messages.success(request, f"Echocardiogram ({echo.echo_date}) saved.")
+        return_to = request.GET.get('return_to') or request.POST.get('return_to')
+        fu_id = request.GET.get('fu_id') or request.POST.get('fu_id')
+        if return_to == 'followup':
+            if fu_id:
+                return redirect('followup_edit', mr_no=patient.mr_no, followup_id=fu_id)
+            return redirect('followup_list', mr_no=patient.mr_no)
+
+        if 'save_stay' in request.POST:
+            return redirect('echo_edit', mr_no=patient.mr_no, echo_id=echo.echo_id)
+        return redirect(f"/investigations/{patient.mr_no}/hub/?tab=echo")
+
+    return_to = request.GET.get('return_to', '')
+    fu_id = request.GET.get('fu_id', '')
+
+    return render(request, 'investigations/echo_form.html', {
+        'patient': patient,
+        'echo': echo,
         'return_to': return_to,
         'fu_id': fu_id,
     })

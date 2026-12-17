@@ -39,9 +39,9 @@
                 <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 8px;">
                     <div>
                         <label class="access-label" style="font-weight: bold;">Application Number *</label>
-                        <input type="number" name="session_number" 
+                        <input type="number" name="session_number" id="id_session_number" min="1"
                                value="{% if form.session_number.value %}{{ form.session_number.value }}{% elif session %}{{ session.session_number }}{% else %}1{% endif %}" 
-                               class="access-input" required>
+                               class="access-input" required oninput="toggleApplicationClinicalSection()" onchange="toggleApplicationClinicalSection()">
                         {% if form.session_number.errors %}<div style="color: #b00000; font-size: 10px;">{{ form.session_number.errors.0 }}</div>{% endif %}
                     </div>
                     <div>
@@ -337,6 +337,142 @@
                 </div>
             </fieldset>
 
+            <!-- Section 3: Clinical Details & IBS Diagram at Subsequent Applications (Application #2+) -->
+            <fieldset id="applicationClinicalSection" style="border: 2px solid #003366; padding: 10px; margin-bottom: 12px; background: #f8fbff; display: none;">
+                <legend style="font-weight: bold; color: #003366; padding: 0 6px; font-size: 11px;">
+                    🩺 3. Clinical Examination Notes &amp; IBS Diagram — <span id="clinAppNumberLabel">Application #{{ session.session_number|default:form.session_number.value|default:2 }}</span>
+                </legend>
+                <div style="font-size: 10.5px; color: #334155; margin-bottom: 8px;">
+                    Record clinical findings (written notes, residual tumour dimensions / invasion, and interactive IBS SVG pelvic diagram) at the time of this application.
+                </div>
+
+                <div style="margin-bottom: 10px;">
+                    <label class="access-label" style="font-weight: bold; color: #003366;">Written Clinical Findings / Examination Notes</label>
+                    <textarea name="clinical_notes" class="access-textarea" rows="3"
+                              placeholder="Residual tumour assessment, cervical os status, vaginal/parametrial response at Application #...">{% if session and session.clinical_notes %}{{ session.clinical_notes }}{% elif clinical_encounter and clinical_encounter.examination_findings %}{{ clinical_encounter.examination_findings }}{% endif %}</textarea>
+                </div>
+
+                <!-- Optional Residual Tumour & Pelvic Exam Metrics -->
+                <div style="background: #ffffff; border: 1px solid #cbd5e1; padding: 8px 10px; border-radius: 3px; margin-bottom: 10px;">
+                    <div style="display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-bottom: 8px;">
+                        <span style="font-weight: bold; color: #b45309; font-size: 11px;">Residual Tumour Size (cm):</span>
+                        <label style="font-size: 10px; font-weight: bold;">Width:
+                            <input type="number" step="0.1" name="clin_tumour_size_cm"
+                                   value="{% if clinical_encounter and clinical_encounter.tumour_size_cm != None %}{{ clinical_encounter.tumour_size_cm }}{% endif %}"
+                                   class="access-input" style="width: 65px; text-align: center;" placeholder="0.0">
+                        </label>
+                        <label style="font-size: 10px; font-weight: bold;">Length:
+                            <input type="number" step="0.1" name="clin_tumour_size_2_cm"
+                                   value="{% if clinical_encounter and clinical_encounter.tumour_size_2_cm != None %}{{ clinical_encounter.tumour_size_2_cm }}{% endif %}"
+                                   class="access-input" style="width: 65px; text-align: center;" placeholder="0.0">
+                        </label>
+                        <label style="font-size: 10px; font-weight: bold;">Thickness:
+                            <input type="number" step="0.1" name="clin_tumour_size_3_cm"
+                                   value="{% if clinical_encounter and clinical_encounter.tumour_size_3_cm != None %}{{ clinical_encounter.tumour_size_3_cm }}{% endif %}"
+                                   class="access-input" style="width: 65px; text-align: center;" placeholder="0.0">
+                        </label>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: 1.2fr 1fr 1.3fr 1fr; gap: 8px; align-items: start; font-size: 11px;">
+                        <div style="background: #f8fafc; border: 1px solid #e2e8f0; padding: 6px;">
+                            <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+                                <strong>Parametrial Inv.</strong>
+                                <span>
+                                    <label><input type="radio" name="clin_parametrial_invasion" id="clin_para_yes" value="1" {% if clinical_encounter and clinical_encounter.parametrial_invasion %}checked{% endif %} onchange="toggleClinPara()"> YES</label>
+                                    <label><input type="radio" name="clin_parametrial_invasion" id="clin_para_no" value="0" {% if not clinical_encounter or not clinical_encounter.parametrial_invasion %}checked{% endif %} onchange="toggleClinPara()"> NO</label>
+                                </span>
+                            </div>
+                            <div id="clin_para_sub" style="display: none; gap: 4px; flex-wrap: wrap;">
+                                <label><input type="checkbox" name="clin_para_left" value="1" {% if clinical_encounter and clinical_encounter.para_left %}checked{% endif %}> Lt</label>
+                                <input type="number" step="0.1" name="clin_para_extent_left_cm" value="{% if clinical_encounter and clinical_encounter.para_extent_left_cm != None %}{{ clinical_encounter.para_extent_left_cm }}{% endif %}" class="access-input" style="width: 55px;" placeholder="cm">
+                                <label><input type="checkbox" name="clin_para_right" value="1" {% if clinical_encounter and clinical_encounter.para_right %}checked{% endif %}> Rt</label>
+                                <input type="number" step="0.1" name="clin_para_extent_right_cm" value="{% if clinical_encounter and clinical_encounter.para_extent_right_cm != None %}{{ clinical_encounter.para_extent_right_cm }}{% endif %}" class="access-input" style="width: 55px;" placeholder="cm">
+                            </div>
+                        </div>
+
+                        <div style="background: #f8fafc; border: 1px solid #e2e8f0; padding: 6px;">
+                            <div style="display: flex; justify-content: space-between;">
+                                <strong>Rectal Inv.</strong>
+                                <span>
+                                    <label><input type="radio" name="clin_rectal_invasion" value="1" {% if clinical_encounter and clinical_encounter.rectal_invasion %}checked{% endif %}> YES</label>
+                                    <label><input type="radio" name="clin_rectal_invasion" value="0" {% if not clinical_encounter or not clinical_encounter.rectal_invasion %}checked{% endif %}> NO</label>
+                                </span>
+                            </div>
+                        </div>
+
+                        <div style="background: #f8fafc; border: 1px solid #e2e8f0; padding: 6px;">
+                            <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+                                <strong>Vaginal Inv.</strong>
+                                <span>
+                                    <label><input type="radio" name="clin_vaginal_invasion" id="clin_vag_yes" value="1" {% if clinical_encounter and clinical_encounter.vaginal_invasion %}checked{% endif %} onchange="toggleClinVag()"> YES</label>
+                                    <label><input type="radio" name="clin_vaginal_invasion" id="clin_vag_no" value="0" {% if not clinical_encounter or not clinical_encounter.vaginal_invasion %}checked{% endif %} onchange="toggleClinVag()"> NO</label>
+                                </span>
+                            </div>
+                            <div id="clin_vag_sub" style="display: none;">
+                                <select name="clin_vaginal_extent" id="clin_vag_extent" class="access-select" style="font-size: 10px; margin-bottom: 4px;">
+                                    <option value="">-- Extent --</option>
+                                    <option value="Upper 1/3" {% if clinical_encounter and clinical_encounter.vaginal_extent == 'Upper 1/3' %}selected{% endif %}>Upper 1/3</option>
+                                    <option value="Upto middle half" {% if clinical_encounter and clinical_encounter.vaginal_extent == 'Upto middle half' %}selected{% endif %}>Upto middle half</option>
+                                    <option value="Lower 2/3" {% if clinical_encounter and clinical_encounter.vaginal_extent == 'Lower 2/3' %}selected{% endif %}>Lower 2/3</option>
+                                </select>
+                                <input type="number" step="0.1" min="0" name="clin_vaginal_distal_introitus_cm" id="clin_vag_dist"
+                                       value="{% if clinical_encounter and clinical_encounter.vaginal_distal_introitus_cm != None %}{{ clinical_encounter.vaginal_distal_introitus_cm }}{% endif %}"
+                                       class="access-input" style="font-size: 10px;" placeholder="Distal to introitus (cm)">
+                            </div>
+                        </div>
+
+                        <div style="background: #f8fafc; border: 1px solid #e2e8f0; padding: 6px;">
+                            <div style="display: flex; justify-content: space-between;">
+                                <strong>Bladder Inv.</strong>
+                                <span>
+                                    <label><input type="radio" name="clin_bladder_invasion" value="1" {% if clinical_encounter and clinical_encounter.bladder_invasion %}checked{% endif %}> YES</label>
+                                    <label><input type="radio" name="clin_bladder_invasion" value="0" {% if not clinical_encounter or not clinical_encounter.bladder_invasion %}checked{% endif %}> NO</label>
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Interactive IBS SVG Diagram Controls -->
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+                    <span style="font-size: 11px; color: #333;">
+                        Marked IBS SVG Zones: <strong>{{ svg_findings|length }} zone{{ svg_findings|length|pluralize }}</strong>
+                    </span>
+                    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                        {% if session and clinical_encounter %}
+                            <a href="{% url 'auto_populate_previous_diagram' clinical_encounter.clinical_id %}?redirect=exam&return_to=brachy_session&course_id={{ course.brachy_course_id }}&session_id={{ session.brachy_session_id }}"
+                               class="btn-access" style="background: #eef2ff; color: #1e40af; border-color: #c7d2fe; font-weight: bold; font-size: 11px; padding: 3px 8px;">
+                                ⚡ Auto-populate Previous Findings
+                            </a>
+                        {% endif %}
+                        <button type="submit" name="auto_populate_clinical_svg" value="1" class="btn-access" style="background: #fff4e6; color: #b35900; border-color: #ffd8a8; font-weight: bold; font-size: 11px; padding: 3px 8px;">
+                            ⚡ Auto-populate SVG from Clinical Exam
+                        </button>
+                        {% if session and clinical_encounter %}
+                            <a href="{% url 'ibs_diagram' clinical_encounter.clinical_id %}?return_to=brachy_session&course_id={{ course.brachy_course_id }}&session_id={{ session.brachy_session_id }}"
+                               class="btn-access btn-primary-action" style="font-size: 11px; padding: 3px 10px;">
+                                🖌️ Open Interactive Clinical Diagram
+                            </a>
+                        {% else %}
+                            <button type="submit" name="open_clinical_diagram" value="1" class="btn-access btn-primary-action" style="font-size: 11px; padding: 3px 10px;">
+                                💾 Save &amp; Open Interactive Diagram
+                            </button>
+                        {% endif %}
+                    </div>
+                </div>
+                <div style="min-height: 32px; background: #ffffff; border: 1px dashed #b0c4de; padding: 5px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center;">
+                    {% for f in svg_findings %}
+                        <span style="background: #ffebe6; color: #990000; border: 1px solid #ffccd0; padding: 1px 6px; border-radius: 2px; font-size: 10.5px;">
+                            📍 {{ f.region.display_label }}
+                        </span>
+                    {% empty %}
+                        <span style="color: #777; font-style: italic; font-size: 10.5px;">
+                            No anatomical zones marked for this application yet.
+                        </span>
+                    {% endfor %}
+                </div>
+            </fieldset>
+
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;">
                 <div>
                     <label class="access-label">Procedure Notes</label>
@@ -504,12 +640,41 @@ function applyApplicatorRules(appId, shouldClearNonApplicable = false) {
     }
 }
 
+function toggleApplicationClinicalSection() {
+    const numInput = document.getElementById('id_session_number');
+    const section = document.getElementById('applicationClinicalSection');
+    const labelSpan = document.getElementById('clinAppNumberLabel');
+    if (!numInput || !section) return;
+    const appNum = parseInt(numInput.value || '1', 10);
+    if (appNum > 1) {
+        section.style.display = 'block';
+        if (labelSpan) labelSpan.textContent = 'Application #' + appNum;
+    } else {
+        section.style.display = 'none';
+    }
+}
+
+function toggleClinPara() {
+    const yes = document.getElementById('clin_para_yes');
+    const sub = document.getElementById('clin_para_sub');
+    if (sub) sub.style.display = (yes && yes.checked) ? 'flex' : 'none';
+}
+
+function toggleClinVag() {
+    const yes = document.getElementById('clin_vag_yes');
+    const sub = document.getElementById('clin_vag_sub');
+    if (sub) sub.style.display = (yes && yes.checked) ? 'block' : 'none';
+}
+
 // Initial activation on page load (preserves existing saved values)
 document.addEventListener('DOMContentLoaded', function() {
     const initialAppId = document.getElementById('id_applicator').value;
     if (initialAppId) {
         applyApplicatorRules(initialAppId, false);
     }
+    toggleApplicationClinicalSection();
+    toggleClinPara();
+    toggleClinVag();
 });
 </script>
 {% endblock %}

@@ -459,6 +459,40 @@ def build_investigations_pdf(patient):
     else:
         story.append(Table([[Paragraph("<i>No imaging or radiology studies recorded for this patient.</i>", cell_style)]], colWidths=[539]))
 
+    # Section 5: Echocardiogram Investigations
+    story.append(Spacer(1, 4))
+    story.append(Paragraph("5. ECHOCARDIOGRAM (CARDIAC EVALUATION)", sec_title))
+    echo_qs = patient.echo_studies.filter(soft_deleted=False).order_by('-echo_date')
+    if echo_qs.exists():
+        echo_rows = [[
+            Paragraph("<b>Date</b>", th_style),
+            Paragraph("<b>Ref No.</b>", th_style),
+            Paragraph("<b>Ejection Fraction</b>", th_style),
+            Paragraph("<b>Findings</b>", th_style),
+        ]]
+        for ec in echo_qs:
+            ef_str = f"{ec.ejection_fraction:g}%" if ec.ejection_fraction is not None else "—"
+            echo_rows.append([
+                Paragraph(ec.echo_date.strftime('%d-%b-%Y') if ec.echo_date else '—', cell_style),
+                Paragraph(ec.lab_reference_no or '—', cell_style),
+                Paragraph(ef_str, cell_bold),
+                Paragraph(ec.findings or 'Not recorded', cell_style),
+            ])
+        t_echo = Table(echo_rows, colWidths=[70, 85, 85, 299])
+        t_echo.setStyle(TableStyle([
+            ('BOX', (0, 0), (-1, -1), 0.6, colors.HexColor('#003366')),
+            ('INNERGRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#e0e0e0')),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f0f5fa')),
+            ('TOPPADDING', (0, 0), (-1, -1), 2.5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 2.5),
+            ('LEFTPADDING', (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ]))
+        story.append(t_echo)
+    else:
+        story.append(Table([[Paragraph("<i>No echocardiogram studies recorded for this patient.</i>", cell_style)]], colWidths=[539]))
+
     # Attach metadata to canvas
     def _canvas_maker(*args, **kwargs):
         c = InvestNumberedCanvas(*args, **kwargs)

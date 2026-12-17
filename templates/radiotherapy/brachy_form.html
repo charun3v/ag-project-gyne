@@ -237,6 +237,20 @@
                                     Status: <strong>{{ sess.session_status.status_name|default:'Planned' }}</strong>
                                     {% if sess.is_approved %}<span style="color: #15803d; font-weight: bold;">[🔒 Approved]</span>{% endif %}
                                 </div>
+                                {% if sess.session_number > 1 or sess.clinical_notes or sess.clinical_encounter %}
+                                <div style="font-size: 10px; color: #1e3a8a; margin-top: 4px; background: #ffffff; border: 1px dashed #b0c4de; padding: 3px 6px; border-radius: 2px;">
+                                    <strong>🩺 Application #{{ sess.session_number }} Clinical Notes &amp; SVG:</strong>
+                                    {% if sess.clinical_notes %}
+                                        <span>{{ sess.clinical_notes|truncatechars:120 }}</span>
+                                    {% else %}
+                                        <span style="color: #666; font-style: italic;">No written clinical notes</span>
+                                    {% endif %}
+                                    {% if sess.clinical_encounter %}
+                                        &nbsp;|&nbsp; <strong>SVG Zones:</strong> {{ sess.clinical_encounter.active_svg_findings.count }}
+                                        <a href="{% url 'ibs_diagram' sess.clinical_encounter.clinical_id %}?return_to=brachy_session&course_id={{ course.brachy_course_id }}&session_id={{ sess.brachy_session_id }}" style="margin-left: 4px; text-decoration: underline; color: #003366;">[🖌️ Open SVG]</a>
+                                    {% endif %}
+                                </div>
+                                {% endif %}
                             </div>
                             <div style="display: flex; gap: 6px; align-items: center;">
                                 <button type="button" class="btn-access" style="font-size: 10px; padding: 2px 7px; background: #f0fdf4; color: #166534; border-color: #bbf7d0; font-weight: bold;"

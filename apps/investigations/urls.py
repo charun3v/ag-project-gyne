@@ -12,4 +12,6 @@ urlpatterns = [
     path('<str:mr_no>/imaging/<int:imaging_id>/edit/', views.imaging_form_view, name='imaging_edit'),
     path('<str:mr_no>/molecular/add/', views.molecular_form_view, name='molecular_add'),
     path('<str:mr_no>/molecular/<int:molecular_id>/edit/', views.molecular_form_view, name='molecular_edit'),
+    path('<str:mr_no>/echo/add/', views.echo_form_view, name='echo_add'),
+    path('<str:mr_no>/echo/<int:echo_id>/edit/', views.echo_form_view, name='echo_edit'),
 ]

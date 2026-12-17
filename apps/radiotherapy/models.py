@@ -525,6 +525,15 @@ class BrachySession(models.Model):
     procedure_performed_by = models.CharField(max_length=150, blank=True, default='', db_column='Procedure_Performed_By')
     procedure_notes = models.TextField(blank=True, default='', db_column='Procedure_Notes')
     insertion_complications = models.TextField(blank=True, default='None', db_column='Insertion_Complications')
+    clinical_notes = models.TextField(blank=True, default='', db_column='Clinical_Notes')
+    clinical_encounter = models.OneToOneField(
+        'clinical.Encounter',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='brachy_session',
+        db_column='ClinicalEncounterID',
+    )
     
     # Applicator physical measurements (configured per ApplicatorType)
     tandem_length_cm = models.FloatField(null=True, blank=True, db_column='Tandem_Length_cm')

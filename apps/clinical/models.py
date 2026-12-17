@@ -158,7 +158,27 @@ class Encounter(models.Model):
     para_extent_left_cm = models.FloatField(null=True, blank=True, db_column='Para_Extent_Left_cm')
     para_extent_right_cm = models.FloatField(null=True, blank=True, db_column='Para_Extent_Right_cm')
     
+    VAGINAL_EXTENT_CHOICES = [
+        ('Upper 1/3', 'Upper 1/3'),
+        ('Upto middle half', 'Upto middle half'),
+        ('Lower 2/3', 'Lower 2/3'),
+    ]
+
     rectal_invasion = models.BooleanField(default=False, db_column='Rectal_Invasion')
+    vaginal_invasion = models.BooleanField(default=False, db_column='Vaginal_Invasion')
+    vaginal_extent = models.CharField(
+        max_length=50,
+        blank=True,
+        null=True,
+        choices=VAGINAL_EXTENT_CHOICES,
+        db_column='Vaginal_Extent',
+    )
+    vaginal_distal_introitus_cm = models.FloatField(
+        null=True,
+        blank=True,
+        db_column='Vaginal_Distal_Introitus_cm',
+        verbose_name="Distance of distal end of tumour to introitus (cm)",
+    )
     bladder_invasion = models.BooleanField(default=False, db_column='Bladder_Invasion')
     
     tumour_size_cm = models.FloatField(null=True, blank=True, db_column='Tumour_Size_cm')
@@ -194,6 +214,21 @@ class Encounter(models.Model):
     def __str__(self):
         enc_type = self.encounter_type.encounter_type_name if self.encounter_type else "Encounter"
         return f"{self.patient.pt_name} - {enc_type} ({self.encounter_date})"
+
+    @property
+    def active_svg_findings(self):
+        return self.svg_findings.filter(soft_deleted=False).select_related('region')
+
+    @property
+    def vaginal_invasion_display(self):
+        if not self.vaginal_invasion:
+            return "Clear"
+        parts = ["Inv"]
+        if self.vaginal_extent:
+            parts.append(self.vaginal_extent)
+        if self.vaginal_distal_introitus_cm is not None:
+            parts.append(f"{self.vaginal_distal_introitus_cm:g} cm from introitus")
+        return f"{parts[0]} ({', '.join(parts[1:])})" if len(parts) > 1 else parts[0]
 
 
 class ClinicalSVGFinding(models.Model):
@@ -235,6 +270,13 @@ class ClinicalHistory(models.Model):
     
     hpi = models.TextField(blank=True, null=True, db_column='HPI', verbose_name="History of Present Illness")
     past_med_surg = models.TextField(blank=True, null=True, db_column='Past_Med_Surg', verbose_name="Past Medical / Surgical History")
+
+    # Menstrual & Obstetric History
+    lmp_date = models.DateField(null=True, blank=True, db_column='LMP_Date', verbose_name="Last Menstrual Period (LMP)")
+    gravida = models.PositiveSmallIntegerField(null=True, blank=True, db_column='Gravida', verbose_name="G (Gravida)")
+    para = models.PositiveSmallIntegerField(null=True, blank=True, db_column='Para', verbose_name="P (Para)")
+    live_births = models.PositiveSmallIntegerField(null=True, blank=True, db_column='Live_Births', verbose_name="L (Live)")
+    abortions = models.PositiveSmallIntegerField(null=True, blank=True, db_column='Abortions', verbose_name="A (Abortions)")
     
     # Comorbidities
     hypertension = models.BooleanField(default=False, db_column='Hypertension')
@@ -276,6 +318,18 @@ class ClinicalHistory(models.Model):
 
     def __str__(self):
         return f"History ({self.snapshot_date}) - {self.patient.pt_name}"
+
+    @property
+    def obstetric_formula(self):
+        """Returns formatted G P L A string if any obstetric index is recorded."""
+        vals = [self.gravida, self.para, self.live_births, self.abortions]
+        if all(v is None for v in vals):
+            return ""
+        g = self.gravida if self.gravida is not None else "—"
+        p = self.para if self.para is not None else "—"
+        l = self.live_births if self.live_births is not None else "—"
+        a = self.abortions if self.abortions is not None else "—"
+        return f"G{g} P{p} L{l} A{a}"
 
 
 class Diagnosis(models.Model):

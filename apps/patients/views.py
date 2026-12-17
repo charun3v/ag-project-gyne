@@ -151,11 +151,12 @@ def patient_summary_view(request, mr_no):
     patient = get_object_or_404(Patient, mr_no=mr_no)
     diagnoses = patient.diagnoses.filter(soft_deleted=False)
     histories = patient.histories.filter(soft_deleted=False)
-    encounters = patient.encounters.filter(soft_deleted=False).prefetch_related('svg_findings__region')
+    encounters = patient.encounters.filter(soft_deleted=False, brachy_session__isnull=True).prefetch_related('svg_findings__region')
     blood_labs = patient.blood_tests.filter(soft_deleted=False)
     path_reports = patient.pathology_reports.filter(soft_deleted=False)
     imaging_studies = patient.imaging_studies.filter(soft_deleted=False)
     molecular_tests = patient.molecular_tests.filter(soft_deleted=False)
+    echo_studies = patient.echo_studies.filter(soft_deleted=False)
     
     # Radiotherapy with targets resolved and indented concurrent chemotherapy
     ebrt_courses = patient.ebrt_courses.filter(soft_deleted=False).prefetch_related(
@@ -188,6 +189,7 @@ def patient_summary_view(request, mr_no):
         'path_reports': path_reports,
         'imaging_studies': imaging_studies,
         'molecular_tests': molecular_tests,
+        'echo_studies': echo_studies,
         'ebrt_courses': ebrt_courses,
         'brachy_courses': brachy_courses,
         'nact_courses': nact_courses,

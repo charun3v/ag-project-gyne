@@ -1,6 +1,6 @@
 import io
 import hashlib
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 
@@ -83,6 +83,66 @@ class NumberedCanvas(canvas.Canvas):
         self.drawString(28, 20, f"Kidwai Memorial Institute of Oncology — Radiation Oncology | Confidential Medical Record | Generated: {gen_time}")
         self.drawRightString(567, 20, f"Page {self._pageNumber} of {page_count}")
         self.restoreState()
+
+
+def _format_encounter_summary_fields(enc):
+    """Extracts formatted parametrium, tumour dimensions, and separated organ invasion strings."""
+    para_s = "Absent"
+    if enc.parametrial_invasion or enc.para_left or enc.para_right:
+        sides = []
+        if enc.para_left:
+            sides.append(f"Left ({enc.para_extent_left_cm or '—'} cm)" if enc.para_extent_left_cm else "Left")
+        if enc.para_right:
+            sides.append(f"Right ({enc.para_extent_right_cm or '—'} cm)" if enc.para_extent_right_cm else "Right")
+        para_s = f"Present: {', '.join(sides)}" if sides else "Present"
+
+    dims = [f"{d} cm" for d in [enc.tumour_size_cm, enc.tumour_size_2_cm, getattr(enc, 'tumour_size_3_cm', None)] if d is not None]
+    t_dim = " × ".join(dims) if dims else "—"
+
+    rect_s = "Inv" if enc.rectal_invasion else "Clear"
+    vag_s = enc.vaginal_invasion_display
+    blad_s = "Inv" if enc.bladder_invasion else "Clear"
+    org_inv = f"Rectal: {rect_s}; Vaginal: {vag_s}; Bladder: {blad_s}"
+    return para_s, t_dim, org_inv
+
+
+def _partition_prebrachy_investigations(patient, preb_enc, ebrt_courses, brachy_courses):
+    """Identifies imaging and echocardiogram studies performed in the Pre-Brachytherapy window."""
+    ebrt_first = ebrt_courses.first() if ebrt_courses.exists() else None
+    ebrt_start = ebrt_first.ebrt_start_date if ebrt_first else None
+    ebrt_end = ebrt_first.ebrt_end_date if ebrt_first else None
+
+    last_brachy_date = None
+    for bc in brachy_courses:
+        for s in bc.sessions.all():
+            if s.session_date and (not last_brachy_date or s.session_date > last_brachy_date):
+                last_brachy_date = s.session_date
+            for f in s.fractions.all():
+                if f.fraction_date and (not last_brachy_date or f.fraction_date > last_brachy_date):
+                    last_brachy_date = f.fraction_date
+        if not last_brachy_date and bc.brachy_end_date:
+            last_brachy_date = bc.brachy_end_date
+
+    def _in_prebrachy_window(d):
+        if not d:
+            return False
+        if preb_enc and preb_enc.encounter_date and abs((d - preb_enc.encounter_date).days) <= 21:
+            return True
+        if ebrt_end and (ebrt_end - timedelta(days=10)) <= d <= (last_brachy_date or (ebrt_end + timedelta(days=21))):
+            return True
+        if ebrt_start and not ebrt_end and d >= (ebrt_start + timedelta(days=14)) and (not last_brachy_date or d <= last_brachy_date):
+            return True
+        return False
+
+    preb_imgs = [
+        im for im in patient.imaging_studies.filter(soft_deleted=False).order_by('-imaging_date')
+        if _in_prebrachy_window(im.imaging_date)
+    ]
+    preb_echos = [
+        ec for ec in patient.echo_studies.filter(soft_deleted=False).order_by('-echo_date')
+        if _in_prebrachy_window(ec.echo_date)
+    ]
+    return preb_imgs, preb_echos
 
 
 def _extract_imaging_details(img):
@@ -305,21 +365,21 @@ def build_patient_summary_pdf(patient):
             Paragraph("<strong>Primary Diagnosis:</strong>", table_cell_bold),
             Paragraph(full_diag_display, table_cell_style),
             Paragraph("<strong>FIGO Stage:</strong>", table_cell_bold),
-            Paragraph(f"<strong>{stage_str}</strong>", ParagraphStyle('StageBadge', fontName='Helvetica-Bold', fontSize=8, textColor=colors.HexColor("#003366"))),
+            Paragraph(f"<strong>{stage_str}</strong>", ParagraphStyle('StageBadge', fontName='Helvetica-Bold', fontSize=7.5, leading=9.5, textColor=colors.HexColor("#003366"))),
             Paragraph("<strong>Date of Diagnosis:</strong>", table_cell_bold),
             Paragraph(diag_date_str, table_cell_style),
         ],
         [
             Paragraph("<strong>Tumour Grade:</strong>", table_cell_bold),
             Paragraph(grade_str, table_cell_style),
-            Paragraph("<strong>TNM Classification:</strong>", table_cell_bold),
+            Paragraph("<strong>TNM Stage:</strong>", table_cell_bold),
             Paragraph(tnm_str, table_cell_style),
             Paragraph("<strong>Contact Phone:</strong>", table_cell_bold),
             Paragraph(f"{patient.phone}{' / ' + patient.phone_alternate if patient.phone_alternate else ''}", table_cell_style),
         ]
     ]
 
-    t_demo = Table(demo_card_data, colWidths=[90, 135, 75, 80, 85, 74])
+    t_demo = Table(demo_card_data, colWidths=[82, 174, 54, 65, 84, 80])
     t_demo.setStyle(TableStyle([
         ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor("#f0f4f8")),
         ('BOX', (0, 0), (-1, -1), 1, colors.HexColor("#b0c4de")),
@@ -397,6 +457,8 @@ def build_patient_summary_pdf(patient):
 
     prior_surg = hist.previous_surgery_details if (hist and hist.previous_surgery and hist.previous_surgery_details) else ("Prior surgery logged" if (hist and hist.previous_surgery) else "None")
     prior_rt = hist.prior_radiation_details if (hist and hist.prior_radiation and hist.prior_radiation_details) else ("Prior radiotherapy reported" if (hist and hist.prior_radiation) else "None")
+    lmp_str = hist.lmp_date.strftime('%d-%b-%Y') if (hist and hist.lmp_date) else "Not recorded"
+    obs_str = hist.obstetric_formula if (hist and hist.obstetric_formula) else "Not recorded"
 
     history_table_data = [
         [
@@ -410,7 +472,13 @@ def build_patient_summary_pdf(patient):
             Paragraph(hpi_str, table_cell_style),
             Paragraph("<strong>Prior Surgeries / RT:</strong>", table_cell_bold),
             Paragraph(f"Surgery: {prior_surg}; RT: {prior_rt}", table_cell_style),
-        ]
+        ],
+        [
+            Paragraph("<strong>Last Menstrual Period (LMP):</strong>", table_cell_bold),
+            Paragraph(lmp_str, table_cell_style),
+            Paragraph("<strong>Obstetric (G P L A):</strong>", table_cell_bold),
+            Paragraph(obs_str, table_cell_style),
+        ],
     ]
     t_hist = Table(history_table_data, colWidths=[105, 175, 100, 159])
     t_hist.setStyle(TableStyle([
@@ -425,33 +493,40 @@ def build_patient_summary_pdf(patient):
     story.append(t_hist)
     story.append(Spacer(1, 4))
 
-    # Clinical Pelvic Examination Findings & IBS Diagram
-    latest_enc = patient.encounters.filter(soft_deleted=False).order_by('-encounter_date').first()
-    if latest_enc:
-        para_s = "Absent"
-        if latest_enc.parametrial_invasion or latest_enc.para_left or latest_enc.para_right:
-            sides = []
-            if latest_enc.para_left:
-                sides.append(f"Left ({latest_enc.para_extent_left_cm or '—'} cm)" if latest_enc.para_extent_left_cm else "Left")
-            if latest_enc.para_right:
-                sides.append(f"Right ({latest_enc.para_extent_right_cm or '—'} cm)" if latest_enc.para_extent_right_cm else "Right")
-            para_s = f"Present: {', '.join(sides)}" if sides else "Present"
+    # Baseline Clinical Pelvic Examination Findings (explicitly prioritize Baseline over later encounters)
+    all_encs = list(
+        patient.encounters.filter(soft_deleted=False, brachy_session__isnull=True)
+        .select_related('encounter_type', 'ecog')
+        .order_by('encounter_date', 'clinical_id')
+    )
+    base_enc = next(
+        (e for e in all_encs if e.encounter_type and 'baseline' in e.encounter_type.encounter_type_name.lower()),
+        all_encs[0] if all_encs else None
+    )
+    preb_enc = next(
+        (e for e in all_encs if e.encounter_type and 'pre-brachy' in e.encounter_type.encounter_type_name.lower()),
+        None
+    )
 
-        dims = [f"{d} cm" for d in [latest_enc.tumour_size_cm, latest_enc.tumour_size_2_cm, getattr(latest_enc, 'tumour_size_3_cm', None)] if d is not None]
-        t_dim = " × ".join(dims) if dims else "—"
+    if base_enc:
+        para_s, t_dim, org_inv = _format_encounter_summary_fields(base_enc)
+        ecog_str = f"ECOG {base_enc.ecog.score}" if base_enc.ecog else "ECOG —"
+        ht_str = f"{base_enc.height:g}cm" if base_enc.height else "—"
+        wt_str = f"{base_enc.weight:g}kg" if base_enc.weight else "—"
+        enc_dt_str = base_enc.encounter_date.strftime('%d-%b-%Y') if base_enc.encounter_date else '—'
 
         exam_table_data = [
             [
-                Paragraph("<strong>Clinical Pelvic Exam:</strong>", table_cell_bold),
-                Paragraph(f"Date: {latest_enc.encounter_date or '—'} | ECOG: {latest_enc.ecog or '—'} | Height: {latest_enc.height or '—'}cm | Weight: {latest_enc.weight or '—'}kg", table_cell_style),
-                Paragraph("<strong>Tumour Size:</strong>", table_cell_bold),
-                Paragraph(t_dim, table_cell_style),
+                Paragraph("<strong>Baseline Pelvic Exam:</strong>", table_cell_bold),
+                Paragraph(f"Date: {enc_dt_str} | <b>{ecog_str}</b> | Ht: {ht_str} | Wt: {wt_str}", table_cell_style),
+                Paragraph("<strong>Tumour Size (Baseline):</strong>", table_cell_bold),
+                Paragraph(f"<b>{t_dim}</b>", table_cell_style),
             ],
             [
                 Paragraph("<strong>Parametrial Extent:</strong>", table_cell_bold),
                 Paragraph(para_s, table_cell_style),
                 Paragraph("<strong>Organ Invasion:</strong>", table_cell_bold),
-                Paragraph(f"Rectum: {'Inv' if latest_enc.rectal_invasion else 'Clear'}; Bladder: {'Inv' if latest_enc.bladder_invasion else 'Clear'}", table_cell_style),
+                Paragraph(org_inv, table_cell_style),
             ]
         ]
         t_exam = Table(exam_table_data, colWidths=[105, 175, 100, 159])
@@ -571,6 +646,16 @@ def build_patient_summary_pdf(patient):
             story.append(Spacer(1, 3))
     else:
         story.append(Paragraph("<em>No imaging / radiology studies recorded for this patient.</em>", body_style))
+
+    echo_studies = patient.echo_studies.filter(soft_deleted=False).order_by('-echo_date')
+    if echo_studies.exists():
+        story.append(Spacer(1, 3))
+        story.append(Paragraph("<strong>Echocardiogram (Cardiac Evaluation):</strong>", table_cell_bold))
+        for ec in echo_studies:
+            ec_dt = ec.echo_date.strftime('%d-%b-%Y') if ec.echo_date else '—'
+            ef_str = f"{ec.ejection_fraction:g}%" if ec.ejection_fraction is not None else "—"
+            f_str = ec.findings.strip() if ec.findings else "No additional findings recorded"
+            story.append(Paragraph(f"&nbsp;&nbsp;&nbsp;&nbsp;<b>{ec_dt}:</b> LVEF: <b>{ef_str}</b> | Findings: {f_str}", table_cell_style))
     story.append(Spacer(1, 4))
 
     # ---------------------------------------------------------
@@ -723,8 +808,62 @@ def build_patient_summary_pdf(patient):
         story.append(Table([[Paragraph("<strong>B. EBRT Course:</strong>", table_cell_bold), Paragraph("NO (No EBRT Course recorded)", table_cell_style)]], colWidths=[110, 429]))
         story.append(Spacer(1, 4))
 
-    # C. Brachytherapy (Brachy)
+    # C. Brachytherapy (Brachy) + Pre-Brachy Clinical Findings & Investigations
     brachy_courses = patient.brachy_courses.filter(soft_deleted=False).order_by('course_sequence')
+    preb_imgs, preb_echos = _partition_prebrachy_investigations(patient, preb_enc, ebrt_courses, brachy_courses)
+
+    if preb_enc or preb_imgs or preb_echos:
+        preb_rows = []
+        if preb_enc:
+            p_para, p_dim, p_org = _format_encounter_summary_fields(preb_enc)
+            p_dt = preb_enc.encounter_date.strftime('%d-%b-%Y') if preb_enc.encounter_date else '—'
+            p_sound = f"{preb_enc.tandem_length_cm:g} cm" if preb_enc.tandem_length_cm is not None else ("Sounded" if preb_enc.tandem_sounded else "Not recorded")
+            p_notes = preb_enc.examination_findings.strip() if preb_enc.examination_findings else "—"
+            p_zones = [f.region.display_label for f in preb_enc.active_svg_findings if f.region]
+            p_zones_str = ", ".join(p_zones) if p_zones else "None marked"
+            preb_rows.append([
+                Paragraph("<strong>Pre-Brachy Exam:</strong>", table_cell_bold),
+                Paragraph(f"Date: {p_dt} | Residual Size: <b>{p_dim}</b> | Uterine Sound: <b>{p_sound}</b>", table_cell_style),
+                Paragraph("<strong>Parametrium / Invasion:</strong>", table_cell_bold),
+                Paragraph(f"Para: {p_para} | {p_org}", table_cell_style),
+            ])
+            preb_rows.append([
+                Paragraph("<strong>Pre-Brachy Notes &amp; Zones:</strong>", table_cell_bold),
+                Paragraph(f"Notes: {p_notes} | Mapped IBS Zones: {p_zones_str}", table_cell_style),
+                "", ""
+            ])
+        if preb_imgs or preb_echos:
+            inv_lines = []
+            for im in preb_imgs:
+                mod_n = str(im.imaging_type) if im.imaging_type else (im.other_modality or "Imaging")
+                d_s, imp_s = _extract_imaging_details(im)
+                dt_s = im.imaging_date.strftime('%d-%b-%Y') if im.imaging_date else '—'
+                inv_lines.append(f"<b>{dt_s} {mod_n} ({im.sites_display}):</b> {d_s} | Impression: {imp_s}")
+            for ec in preb_echos:
+                ec_dt = ec.echo_date.strftime('%d-%b-%Y') if ec.echo_date else '—'
+                ef_s = f"{ec.ejection_fraction:g}%" if ec.ejection_fraction is not None else "—"
+                inv_lines.append(f"<b>{ec_dt} Echocardiogram:</b> LVEF {ef_s} | {ec.findings or '—'}")
+            preb_rows.append([
+                Paragraph("<strong>Pre-Brachy Investigations:</strong>", table_cell_bold),
+                Paragraph("<br/>".join(inv_lines), table_cell_style),
+                "", ""
+            ])
+        t_preb = Table(preb_rows, colWidths=[115, 165, 100, 159])
+        preb_styles = [
+            ('BOX', (0, 0), (-1, -1), 0.5, colors.HexColor("#70a0d0")),
+            ('INNERGRID', (0, 0), (-1, -1), 0.5, colors.HexColor("#d8e2ec")),
+            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor("#f0f7ff")),
+            ('TOPPADDING', (0, 0), (-1, -1), 2.5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 2.5),
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ]
+        for r_idx, row in enumerate(preb_rows):
+            if row[2] == "":
+                preb_styles.append(('SPAN', (1, r_idx), (3, r_idx)))
+        t_preb.setStyle(TableStyle(preb_styles))
+        story.append(t_preb)
+        story.append(Spacer(1, 4))
+
     if brachy_courses.exists():
         for bc in brachy_courses:
             # Determine start and end date of brachy
@@ -761,6 +900,7 @@ def build_patient_summary_pdf(patient):
 
             # Applicator summaries
             app_summaries = []
+            app_clinical_notes = []
             for s in bc.sessions.all():
                 meas = []
                 if s.tandem_length_cm: meas.append(f"Tandem: {s.tandem_length_cm} cm")
@@ -771,6 +911,23 @@ def build_patient_summary_pdf(patient):
                 app_date = s.session_date.strftime('%d-%b-%Y') if s.session_date else "—"
                 app_name = s.applicator.name if s.applicator else "Applicator"
                 app_summaries.append(f"<b>App #{s.session_number}</b> ({app_date}): {app_name}{meas_str}")
+
+                if s.session_number > 1 or s.clinical_notes or s.clinical_encounter_id:
+                    clin_parts = []
+                    if s.clinical_notes:
+                        clin_parts.append(f"Notes: {s.clinical_notes.strip()}")
+                    if s.clinical_encounter:
+                        ce = s.clinical_encounter
+                        _, ce_dim, ce_org = _format_encounter_summary_fields(ce)
+                        if ce_dim != "—":
+                            clin_parts.append(f"Size: {ce_dim}")
+                        if ce.rectal_invasion or ce.vaginal_invasion or ce.bladder_invasion:
+                            clin_parts.append(ce_org)
+                        ce_zones = [f.region.display_label for f in ce.active_svg_findings if f.region]
+                        if ce_zones:
+                            clin_parts.append(f"IBS SVG Zones: {', '.join(ce_zones)}")
+                    if clin_parts:
+                        app_clinical_notes.append(f"<b>App #{s.session_number} ({app_date}):</b> {' | '.join(clin_parts)}")
             app_desc = "; ".join(app_summaries) if app_summaries else "Applicators logged"
 
             # Fractions and Physical Totals
@@ -841,8 +998,14 @@ def build_patient_summary_pdf(patient):
                     "", "", "", ""
                 ]
             ]
+            if app_clinical_notes:
+                brachy_rows.append([
+                    Paragraph("<strong>Application Clinical Details:</strong>", table_cell_bold),
+                    Paragraph("<br/>".join(app_clinical_notes), table_cell_style),
+                    "", "", "", ""
+                ])
             t_bc = Table(brachy_rows, colWidths=[105, 160, 65, 75, 55, 79])
-            t_bc.setStyle(TableStyle([
+            bc_styles = [
                 ('SPAN', (3, 1), (5, 1)),
                 ('SPAN', (1, 2), (5, 2)),
                 ('SPAN', (1, 3), (5, 3)),
@@ -853,7 +1016,10 @@ def build_patient_summary_pdf(patient):
                 ('TOPPADDING', (0, 0), (-1, -1), 2),
                 ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
                 ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-            ]))
+            ]
+            if app_clinical_notes:
+                bc_styles.append(('SPAN', (1, 5), (5, 5)))
+            t_bc.setStyle(TableStyle(bc_styles))
             story.append(t_bc)
             story.append(Spacer(1, 4))
     else:
@@ -1060,11 +1226,18 @@ def build_patient_summary_pdf(patient):
     for eb in ebrt_courses:
         if eb.ebrt_end_date: treatment_dates.append(eb.ebrt_end_date)
     for bc in brachy_courses:
-        if bc.brachy_end_date: treatment_dates.append(bc.brachy_end_date)
-    
+        if bc.brachy_end_date:
+            treatment_dates.append(bc.brachy_end_date)
+        for s in bc.sessions.all():
+            if s.session_date:
+                treatment_dates.append(s.session_date)
+            for fx in s.fractions.all():
+                if fx.fraction_date:
+                    treatment_dates.append(fx.fraction_date)
+
     last_tx_date = max(treatment_dates) if treatment_dates else None
     if last_tx_date:
-        surveillance_scans = patient.imaging_studies.filter(soft_deleted=False, imaging_date__gte=last_tx_date).order_by('-imaging_date')
+        surveillance_scans = patient.imaging_studies.filter(soft_deleted=False, imaging_date__gt=last_tx_date).order_by('-imaging_date')
         if surveillance_scans.exists():
             story.append(Spacer(1, 4))
             story.append(Paragraph("<strong>Surveillance & Follow-Up Imaging:</strong>", ParagraphStyle('SubSec', fontName='Helvetica-Bold', fontSize=8, textColor=colors.HexColor("#003366"))))

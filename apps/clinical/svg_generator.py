@@ -73,7 +73,19 @@ def auto_populate_svg_from_encounter(encounter, user_username='system', force_ov
     if encounter.rectal_invasion:
         codes_to_mark.add('Rectum')
 
-    # 2. Bladder Invasion
+    # 2. Vaginal Invasion & Extent
+    if getattr(encounter, 'vaginal_invasion', False):
+        codes_to_mark.add('Vag_Cor_U3')
+        codes_to_mark.add('Vag_Sag_U3')
+        v_ext = (getattr(encounter, 'vaginal_extent', '') or '').lower()
+        if 'middle' in v_ext or 'lower' in v_ext:
+            codes_to_mark.add('Vag_Cor_M3')
+            codes_to_mark.add('Vag_Sag_M3')
+        if 'lower' in v_ext:
+            codes_to_mark.add('Vag_Cor_L3')
+            codes_to_mark.add('Vag_Sag_L3')
+
+    # 3. Bladder Invasion
     if encounter.bladder_invasion:
         codes_to_mark.add('Bladder')
 

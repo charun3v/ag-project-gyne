@@ -70,6 +70,9 @@
             <a href="?tab=molecular" class="inv-tab {% if active_tab == 'molecular' %}active{% endif %}">
                 🧬 Molecular and Cytogenetics ({{ molecular_tests.count }})
             </a>
+            <a href="?tab=echo" class="inv-tab {% if active_tab == 'echo' %}active{% endif %}">
+                ❤️ Echocardiogram ({{ echo_studies.count }})
+            </a>
         </div>
 
         <!-- TAB 1: BLOOD INVESTIGATIONS -->
@@ -309,6 +312,54 @@
                         <tr>
                             <td colspan="6" style="text-align: center; padding: 15px; color: #666; font-style: italic;">
                                 No molecular biomarker studies logged. Click "Add Molecular Test" to record IHC/NGS outcomes.
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        {% endif %}
+
+        <!-- TAB 5: ECHOCARDIOGRAM -->
+        {% if active_tab == 'echo' %}
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <span style="font-weight: bold; color: #003366; font-size: 11px;">2D Echocardiography & Left Ventricular Ejection Fraction (LVEF)</span>
+                <a href="{% url 'echo_add' patient.mr_no %}" class="btn-access btn-primary-action">
+                    ➕ Add Echocardiogram
+                </a>
+            </div>
+            <table class="access-table">
+                <thead>
+                    <tr>
+                        <th style="width: 100px;">Date</th>
+                        <th style="width: 120px;">Lab / Report Ref</th>
+                        <th style="width: 140px;">Ejection Fraction (%)</th>
+                        <th>Echocardiogram Findings</th>
+                        <th style="width: 80px; text-align: center;">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for ec in echo_studies %}
+                        <tr>
+                            <td><strong>{{ ec.echo_date|date:'d-M-Y' }}</strong></td>
+                            <td>{{ ec.lab_reference_no|default:'-' }}</td>
+                            <td>
+                                {% if ec.ejection_fraction != None %}
+                                    <strong style="color: #003366;">{{ ec.ejection_fraction|floatformat:"-1" }}%</strong>
+                                {% else %}
+                                    -
+                                {% endif %}
+                            </td>
+                            <td>{{ ec.findings|default:'-'|linebreaksbr }}</td>
+                            <td style="text-align: center;">
+                                <a href="{% url 'echo_edit' patient.mr_no ec.echo_id %}" class="btn-access" style="font-size: 10px; padding: 2px 6px;">
+                                    ✏️ Edit
+                                </a>
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="5" style="text-align: center; padding: 15px; color: #666; font-style: italic;">
+                                No echocardiogram studies recorded yet. Click "Add Echocardiogram" to record LVEF and cardiac findings.
                             </td>
                         </tr>
                     {% endfor %}

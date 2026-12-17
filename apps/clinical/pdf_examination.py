@@ -332,8 +332,8 @@ def build_examination_investigation_pdf(patient_or_encounter):
     story.append(t_demo)
     story.append(Spacer(1, 5))
 
-    # Fetch Clinical Encounters & Milestones
-    all_encounters = patient.encounters.filter(soft_deleted=False).select_related('encounter_type').order_by('encounter_date', 'clinical_id')
+    # Fetch Clinical Encounters & Milestones (excluding per-application brachy encounters)
+    all_encounters = patient.encounters.filter(soft_deleted=False, brachy_session__isnull=True).select_related('encounter_type').order_by('encounter_date', 'clinical_id')
     base_enc = all_encounters.filter(encounter_type__encounter_type_name__icontains='Baseline').first() or all_encounters.first()
     postnact_enc = all_encounters.filter(encounter_type__encounter_type_name__icontains='Post-NACT').first()
     preb_enc = all_encounters.filter(encounter_type__encounter_type_name__icontains='Pre-Brachy').first()
@@ -417,6 +417,7 @@ def build_examination_investigation_pdf(patient_or_encounter):
                 para_str = f"<b>PRESENT:</b> {', '.join(sides)}" if sides else "<b>PRESENT</b>"
 
             rectal_str = "<font color='#cc0000'><b>Mucosal Invasion</b></font>" if enc.rectal_invasion else "Normal / Free"
+            vaginal_str = f"<font color='#cc0000'><b>{enc.vaginal_invasion_display}</b></font>" if getattr(enc, 'vaginal_invasion', False) else "Normal / Free"
             bladder_str = "<font color='#cc0000'><b>Mucosal Invasion</b></font>" if enc.bladder_invasion else "Normal / Free"
             dims = [f"{d} cm" for d in [enc.tumour_size_cm, enc.tumour_size_2_cm, getattr(enc, 'tumour_size_3_cm', None)] if d is not None]
             tumour_dim = " × ".join(dims) if dims else "—"
@@ -430,7 +431,7 @@ def build_examination_investigation_pdf(patient_or_encounter):
             exam_rows = [
                 [
                     Paragraph("<b>ECOG / Vitals:</b>", th_style),
-                    Paragraph(f"ECOG: {enc.ecog or '—'} | Ht: {enc.height or '—'}cm | Wt: {enc.weight or '—'}kg (BMI: {bmi_val})", cell_style),
+                    Paragraph(f"{f'ECOG {enc.ecog.score}' if enc.ecog else 'ECOG —'} | Ht: {enc.height or '—'}cm | Wt: {enc.weight or '—'}kg (BMI: {bmi_val})", cell_style),
                     Paragraph("<b>Tumour Size:</b>", th_style),
                     Paragraph(tumour_dim, cell_bold),
                 ],
@@ -441,10 +442,16 @@ def build_examination_investigation_pdf(patient_or_encounter):
                     Paragraph(tandem_str, cell_style),
                 ],
                 [
-                    Paragraph("<b>Rectal Mucosa:</b>", th_style),
+                    Paragraph("<b>Rectal Invasion:</b>", th_style),
                     Paragraph(rectal_str, cell_style),
                     Paragraph("<b>Bladder Mucosa:</b>", th_style),
                     Paragraph(bladder_str, cell_style),
+                ],
+                [
+                    Paragraph("<b>Vaginal Invasion:</b>", th_style),
+                    Paragraph(vaginal_str, cell_style),
+                    Paragraph("<b>Notes:</b>", th_style),
+                    Paragraph(enc.examination_findings or "—", cell_style),
                 ]
             ]
             t_ex = Table(exam_rows, colWidths=[90, 190, 95, 164])
@@ -530,6 +537,16 @@ def build_examination_investigation_pdf(patient_or_encounter):
         stage_idx += 1
         story.append(PageBreak())
         story.extend(render_encounter_block(preb_enc, str(stage_idx), "Pre-Brachytherapy Evaluation & Response Imaging", prebrachy_images))
+        if brachy_course:
+            for sess in brachy_course.sessions.select_related('clinical_encounter').order_by('session_number'):
+                if (sess.session_number > 1 or sess.clinical_notes) and sess.clinical_encounter:
+                    story.append(PageBreak())
+                    story.extend(render_encounter_block(
+                        sess.clinical_encounter,
+                        f"{stage_idx}.{sess.session_number}",
+                        f"Brachytherapy Application #{sess.session_number} Clinical Evaluation",
+                        []
+                    ))
 
     # -------------------------------------------------------------
     # 4. LONGITUDINAL FOLLOW-UP SURVEILLANCE & RECURRENCE MONITORING

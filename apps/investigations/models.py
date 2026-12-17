@@ -391,3 +391,27 @@ class MolecularResult(models.Model):
 
     def __str__(self):
         return f"{self.marker.marker_name}: {self.result_value}"
+
+
+class EchocardiogramInvestigation(models.Model):
+    """Corresponds to tblEchocardiogram - Cardiac evaluation / 2D Echo with LVEF."""
+    echo_id = models.BigAutoField(primary_key=True, db_column='EchoID')
+    patient = models.ForeignKey(Patient, on_delete=models.CASCADE, related_name='echo_studies', db_column='MR_No')
+    echo_date = models.DateField(default=date.today, db_column='Echo_Date')
+    lab_reference_no = models.CharField(max_length=100, blank=True, null=True, db_column='Lab_Reference_No')
+    ejection_fraction = models.FloatField(null=True, blank=True, db_column='Ejection_Fraction', verbose_name="Ejection Fraction (%)")
+    findings = models.TextField(blank=True, null=True, db_column='Findings', verbose_name="Echocardiogram Findings")
+
+    entered_by = models.CharField(max_length=100, blank=True, null=True, db_column='EnteredBy')
+    entered_on = models.DateTimeField(default=timezone.now, db_column='EnteredOn')
+    last_modified_by = models.CharField(max_length=100, blank=True, null=True, db_column='LastModifiedBy')
+    last_modified_on = models.DateTimeField(auto_now=True, db_column='LastModifiedOn')
+    soft_deleted = models.BooleanField(default=False, db_column='Soft_Deleted')
+
+    class Meta:
+        db_table = 'tblEchocardiogram'
+        ordering = ['-echo_date', '-echo_id']
+
+    def __str__(self):
+        ef_str = f"LVEF {self.ejection_fraction:g}%" if self.ejection_fraction is not None else "Echo"
+        return f"Echocardiogram ({ef_str}, {self.echo_date}) - {self.patient.pt_name}"

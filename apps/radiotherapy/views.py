@@ -9,6 +9,7 @@ import json
 from patients.models import Patient
 from core.models import AuditLog
 from core.views import is_admin_user
+from clinical.models import Encounter, EncounterType
 from radiotherapy.models import (
     EBRTCourse, EBRTIntent, EBRTTechnique, EBRTSite, TreatmentCentre, RTMachine,
     InterruptionReason, TreatmentCourseStatus, EBRTCourseSite, EBRTInterruption,
@@ -697,7 +698,12 @@ def brachy_form_view(request, mr_no, course_id=None):
             return redirect('brachy_edit', mr_no=patient.mr_no, course_id=course.brachy_course_id)
         return redirect('adjuvant_router', mr_no=patient.mr_no)
 
-    sessions = course.sessions.all().prefetch_related('fractions', 'applicator', 'image_guidance').order_by('session_number') if (course and course.pk) else []
+    if course and course.pk:
+        sessions = course.sessions.all().prefetch_related(
+            'fractions', 'applicator', 'image_guidance', 'clinical_encounter__svg_findings__region'
+        ).order_by('session_number')
+    else:
+        sessions = []
 
     # Get linked or first EBRT course for sidebar auto-population
     linked_ebrt = course.linked_ebrt_course if (course and course.linked_ebrt_course) else ebrt_courses.first()
@@ -821,6 +827,8 @@ def brachy_session_form_view(request, mr_no, course_id, session_id=None):
     anaesthesias = AnaesthesiaType.objects.filter(is_active=True)
     session_statuses = BrachySessionStatus.objects.filter(is_active=True)
     fraction = session.fractions.first() if session else None
+    clinical_encounter = session.clinical_encounter if (session and session.clinical_encounter_id) else None
+    svg_findings = clinical_encounter.svg_findings.filter(soft_deleted=False).select_related('region') if clinical_encounter else []
 
     form_errors = {}
     if request.method == 'POST':
@@ -828,6 +836,7 @@ def brachy_session_form_view(request, mr_no, course_id, session_id=None):
         if form.is_valid():
             session = form.save(commit=False)
             session.brachy_course = course
+            session.clinical_notes = request.POST.get('clinical_notes', '').strip()
             session.save()
 
             # Sync dosing and source to course if not set on course
@@ -836,6 +845,73 @@ def brachy_session_form_view(request, mr_no, course_id, session_id=None):
             if session.brachy_source and not course.brachy_source:
                 course.brachy_source = session.brachy_source
             course.save()
+
+            # Save per-application clinical details & SVG encounter for Application #2+ (or when requested)
+            has_clin_metrics = any(
+                request.POST.get(k, '').strip()
+                for k in (
+                    'clinical_notes', 'clin_tumour_size_cm', 'clin_tumour_size_2_cm', 'clin_tumour_size_3_cm',
+                    'clin_para_extent_left_cm', 'clin_para_extent_right_cm', 'clin_vaginal_distal_introitus_cm'
+                )
+            ) or (
+                request.POST.get('clin_parametrial_invasion') == '1'
+                or request.POST.get('clin_rectal_invasion') == '1'
+                or request.POST.get('clin_vaginal_invasion') == '1'
+                or request.POST.get('clin_bladder_invasion') == '1'
+                or 'open_clinical_diagram' in request.POST
+                or 'auto_populate_clinical_svg' in request.POST
+            )
+
+            if session.session_number > 1 or session.clinical_encounter_id or has_clin_metrics:
+                enc = session.clinical_encounter
+                if not enc:
+                    enc_type_obj = (
+                        EncounterType.objects.filter(encounter_type_name__icontains='On-Treatment').first()
+                        or EncounterType.objects.filter(encounter_type_name__icontains='Other').first()
+                        or EncounterType.objects.first()
+                    )
+                    enc = Encounter(
+                        patient=patient,
+                        encounter_type=enc_type_obj,
+                        entered_by=request.user.username,
+                    )
+                enc.encounter_date = session.session_date
+                enc.examination_findings = session.clinical_notes
+                enc.parametrial_invasion = request.POST.get('clin_parametrial_invasion') == '1'
+                if enc.parametrial_invasion:
+                    enc.para_left = bool(request.POST.get('clin_para_left'))
+                    enc.para_right = bool(request.POST.get('clin_para_right'))
+                    enc.para_extent_left_cm = float(request.POST.get('clin_para_extent_left_cm')) if request.POST.get('clin_para_extent_left_cm') else None
+                    enc.para_extent_right_cm = float(request.POST.get('clin_para_extent_right_cm')) if request.POST.get('clin_para_extent_right_cm') else None
+                else:
+                    enc.para_left = False
+                    enc.para_right = False
+                    enc.para_extent_left_cm = None
+                    enc.para_extent_right_cm = None
+
+                enc.rectal_invasion = request.POST.get('clin_rectal_invasion') == '1'
+                enc.vaginal_invasion = request.POST.get('clin_vaginal_invasion') == '1'
+                if enc.vaginal_invasion:
+                    enc.vaginal_extent = (request.POST.get('clin_vaginal_extent') or '').strip() or None
+                    dist_raw = (request.POST.get('clin_vaginal_distal_introitus_cm') or '').strip()
+                    enc.vaginal_distal_introitus_cm = float(dist_raw) if dist_raw else None
+                else:
+                    enc.vaginal_extent = None
+                    enc.vaginal_distal_introitus_cm = None
+                enc.bladder_invasion = request.POST.get('clin_bladder_invasion') == '1'
+
+                enc.tumour_size_cm = float(request.POST.get('clin_tumour_size_cm')) if request.POST.get('clin_tumour_size_cm') else None
+                enc.tumour_size_2_cm = float(request.POST.get('clin_tumour_size_2_cm')) if request.POST.get('clin_tumour_size_2_cm') else None
+                enc.tumour_size_3_cm = float(request.POST.get('clin_tumour_size_3_cm')) if request.POST.get('clin_tumour_size_3_cm') else None
+                enc.tandem_length_cm = session.tandem_length_cm
+                enc.tandem_sounded = bool(session.tandem_length_cm and session.tandem_length_cm > 0)
+                enc.last_modified_by = request.user.username
+                enc.save()
+
+                if session.clinical_encounter_id != enc.clinical_id:
+                    session.clinical_encounter = enc
+                    session.save(update_fields=['clinical_encounter'])
+                clinical_encounter = enc
 
             # Update or create fraction dosimetry
             if not fraction:
@@ -872,6 +948,15 @@ def brachy_session_form_view(request, mr_no, course_id, session_id=None):
                 record_ref=f"Session#{session.brachy_session_id}",
                 notes=f"Saved brachy application #{session.session_number}: {session.applicator}"
             )
+
+            if 'auto_populate_clinical_svg' in request.POST and clinical_encounter:
+                from clinical.svg_generator import auto_populate_svg_from_encounter
+                codes = auto_populate_svg_from_encounter(clinical_encounter, user_username=request.user.username, force_overwrite=True)
+                messages.success(request, f"Brachy application #{session.session_number} saved and {len(codes)} SVG zone(s) auto-populated.")
+                return redirect('brachy_session_edit', mr_no=patient.mr_no, course_id=course.brachy_course_id, session_id=session.brachy_session_id)
+
+            if 'open_clinical_diagram' in request.POST and clinical_encounter:
+                return redirect(f"/clinical/encounter/{clinical_encounter.clinical_id}/diagram/?return_to=brachy_session&course_id={course.brachy_course_id}&session_id={session.brachy_session_id}")
 
             messages.success(request, f"Brachy application #{session.session_number} saved.")
             return redirect('brachy_edit', mr_no=patient.mr_no, course_id=course.brachy_course_id)
@@ -913,6 +998,8 @@ def brachy_session_form_view(request, mr_no, course_id, session_id=None):
         'patient': patient,
         'course': course,
         'session': session,
+        'clinical_encounter': clinical_encounter,
+        'svg_findings': svg_findings,
         'form': form,
         'form_errors': form_errors,
         'fraction': fraction,

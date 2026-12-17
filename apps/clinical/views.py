@@ -13,6 +13,22 @@ from clinical.models import (
     SVGRegion, ClinicalSVGFinding
 )
 
+def _parse_two_digit_int(raw_val, label):
+    """Parses a required-whole-number double-digit field (0..99, no decimals)."""
+    s = (raw_val or '').strip()
+    if s == '':
+        return None, None
+    if '.' in s:
+        return None, f"{label} must be a whole number (0–99) without decimals."
+    try:
+        val = int(s)
+    except ValueError:
+        return None, f"{label} must be a whole number (0–99)."
+    if val < 0 or val > 99:
+        return None, f"{label} must be between 0 and 99."
+    return val, None
+
+
 @login_required
 def history_detail_view(request, mr_no):
     """Replicates frmHistory - Medical, surgical, comorbidities and habits history."""
@@ -24,6 +40,32 @@ def history_detail_view(request, mr_no):
             history = ClinicalHistory(patient=patient, entered_by=request.user.username)
 
         history.snapshot_date = request.POST.get('snapshot_date') or patient.date_of_registration or date.today()
+        history.lmp_date = request.POST.get('lmp_date') or None
+
+        g_val, g_err = _parse_two_digit_int(request.POST.get('gravida'), 'G (Gravida)')
+        p_val, p_err = _parse_two_digit_int(request.POST.get('para'), 'P (Para)')
+        l_val, l_err = _parse_two_digit_int(request.POST.get('live_births'), 'L (Live)')
+        a_val, a_err = _parse_two_digit_int(request.POST.get('abortions'), 'A (Abortions)')
+
+        obs_errors = [err for err in (g_err, p_err, l_err, a_err) if err]
+        if obs_errors:
+            for err in obs_errors:
+                messages.error(request, err)
+            return render(request, 'clinical/history_form.html', {
+                'patient': patient,
+                'history': history,
+                'posted_g': request.POST.get('gravida', ''),
+                'posted_p': request.POST.get('para', ''),
+                'posted_l': request.POST.get('live_births', ''),
+                'posted_a': request.POST.get('abortions', ''),
+                'posted_lmp': request.POST.get('lmp_date', ''),
+            })
+
+        history.gravida = g_val
+        history.para = p_val
+        history.live_births = l_val
+        history.abortions = a_val
+
         history.hpi = request.POST.get('hpi', '')
         history.past_med_surg = request.POST.get('past_med_surg', '')
 
@@ -460,7 +502,11 @@ def examination_detail_view(request, mr_no, enc_type='baseline'):
     else:
         enc_slug = 'baseline'
 
-    encounter = patient.encounters.filter(encounter_type=encounter_type_obj, soft_deleted=False).first()
+    encounter = patient.encounters.filter(
+        encounter_type=encounter_type_obj,
+        soft_deleted=False,
+        brachy_session__isnull=True,
+    ).first()
     ecog_scores = ECOGScore.objects.filter(is_active=True)
 
     # Pre-populate height and weight across all encounters for this patient
@@ -523,6 +569,17 @@ def examination_detail_view(request, mr_no, enc_type='baseline'):
             encounter.para_extent_right_cm = None
 
         encounter.rectal_invasion = request.POST.get('rectal_invasion') in ['1', 'yes', 'true', True]
+        encounter.vaginal_invasion = request.POST.get('vaginal_invasion') in ['1', 'yes', 'true', True]
+        if encounter.vaginal_invasion:
+            encounter.vaginal_extent = (request.POST.get('vaginal_extent') or '').strip() or None
+            dist_raw = (request.POST.get('vaginal_distal_introitus_cm') or '').strip()
+            try:
+                encounter.vaginal_distal_introitus_cm = float(dist_raw) if dist_raw else None
+            except (ValueError, TypeError):
+                encounter.vaginal_distal_introitus_cm = None
+        else:
+            encounter.vaginal_extent = None
+            encounter.vaginal_distal_introitus_cm = None
         encounter.bladder_invasion = request.POST.get('bladder_invasion') in ['1', 'yes', 'true', True]
 
         encounter.tumour_size_cm = float(request.POST.get('tumour_size_cm')) if request.POST.get('tumour_size_cm') else None
@@ -657,6 +714,8 @@ def ibs_diagram_view(request, encounter_id):
 
     return_to = request.GET.get('return_to', '')
     fu_id = request.GET.get('fu_id', '')
+    course_id = request.GET.get('course_id', '')
+    session_id = request.GET.get('session_id', '')
 
     return render(request, 'clinical/ibs_diagram.html', {
         'encounter': encounter,
@@ -665,6 +724,8 @@ def ibs_diagram_view(request, encounter_id):
         'enc_slug': enc_slug,
         'return_to': return_to,
         'fu_id': fu_id,
+        'course_id': course_id,
+        'session_id': session_id,
     })
 
 
@@ -718,6 +779,14 @@ def save_diagram_findings_view(request, encounter_id):
         messages.success(request, f"Saved {len(marked_codes)} marked anatomical region(s) for {patient.pt_name}.")
         return_to = request.GET.get('return_to') or request.POST.get('return_to')
         fu_id = request.GET.get('fu_id') or request.POST.get('fu_id')
+        course_id = request.GET.get('course_id') or request.POST.get('course_id')
+        session_id = request.GET.get('session_id') or request.POST.get('session_id')
+        if return_to == 'brachy_session':
+            if course_id and session_id:
+                return redirect('brachy_session_edit', mr_no=patient.mr_no, course_id=course_id, session_id=session_id)
+            linked_sess = getattr(encounter, 'brachy_session', None)
+            if linked_sess:
+                return redirect('brachy_session_edit', mr_no=patient.mr_no, course_id=linked_sess.brachy_course_id, session_id=linked_sess.brachy_session_id)
         if return_to == 'followup':
             if fu_id:
                 return redirect('followup_edit', mr_no=patient.mr_no, followup_id=fu_id)
@@ -747,9 +816,26 @@ def auto_populate_svg_view(request, encounter_id):
     messages.success(request, f"Successfully auto-populated {len(codes)} anatomical pelvic zone(s) on the IBS diagram from examination findings.")
     return_to = request.GET.get('return_to')
     fu_id = request.GET.get('fu_id')
+    course_id = request.GET.get('course_id')
+    session_id = request.GET.get('session_id')
     if request.GET.get('redirect') == 'diagram':
-        query = f"?return_to={return_to}&fu_id={fu_id}" if return_to else ""
+        params = []
+        if return_to:
+            params.append(f"return_to={return_to}")
+        if fu_id:
+            params.append(f"fu_id={fu_id}")
+        if course_id:
+            params.append(f"course_id={course_id}")
+        if session_id:
+            params.append(f"session_id={session_id}")
+        query = ("?" + "&".join(params)) if params else ""
         return redirect(f"/clinical/encounter/{encounter.clinical_id}/diagram/{query}")
+    if return_to == 'brachy_session':
+        if course_id and session_id:
+            return redirect('brachy_session_edit', mr_no=encounter.patient.mr_no, course_id=course_id, session_id=session_id)
+        linked_sess = getattr(encounter, 'brachy_session', None)
+        if linked_sess:
+            return redirect('brachy_session_edit', mr_no=encounter.patient.mr_no, course_id=linked_sess.brachy_course_id, session_id=linked_sess.brachy_session_id)
     if return_to == 'followup':
         if fu_id:
             return redirect('followup_edit', mr_no=encounter.patient.mr_no, followup_id=fu_id)
@@ -779,8 +865,36 @@ def auto_populate_previous_diagram_view(request, encounter_id):
     current_type_name = encounter.encounter_type.encounter_type_name.lower() if encounter.encounter_type else ""
 
     prior_encounter = None
+    linked_sess = getattr(encounter, 'brachy_session', None)
+    return_to = request.GET.get('return_to', '')
+    course_id = request.GET.get('course_id', '')
+    session_id = request.GET.get('session_id', '')
 
-    if 'brachy' in current_type_name:
+    if linked_sess:
+        # Look for previous application's clinical encounter in the same brachy course
+        prev_sessions = linked_sess.brachy_course.sessions.filter(
+            session_number__lt=linked_sess.session_number,
+            clinical_encounter__isnull=False
+        ).select_related('clinical_encounter').order_by('-session_number')
+        for ps in prev_sessions:
+            if ps.clinical_encounter and ps.clinical_encounter.svg_findings.filter(soft_deleted=False).exists():
+                prior_encounter = ps.clinical_encounter
+                break
+        if not prior_encounter:
+            prior_preb = patient.encounters.filter(
+                soft_deleted=False,
+                brachy_session__isnull=True,
+                encounter_type__encounter_type_name__icontains='Pre-Brachy'
+            ).exclude(clinical_id=encounter.clinical_id).order_by('-encounter_date').first()
+            if prior_preb and prior_preb.svg_findings.filter(soft_deleted=False).exists():
+                prior_encounter = prior_preb
+        if not prior_encounter:
+            prior_encounter = patient.encounters.filter(
+                soft_deleted=False,
+                brachy_session__isnull=True,
+                encounter_type__encounter_type_name__icontains='Baseline'
+            ).exclude(clinical_id=encounter.clinical_id).order_by('-encounter_date').first()
+    elif 'brachy' in current_type_name:
         # Check Post-NACT first
         prior_nact = patient.encounters.filter(
             soft_deleted=False,
@@ -829,8 +943,18 @@ def auto_populate_previous_diagram_view(request, encounter_id):
     if not prior_findings or not prior_findings.exists():
         messages.info(request, "No previous findings recorded")
         if request.GET.get('redirect') == 'exam':
+            if return_to == 'brachy_session' and course_id and session_id:
+                return redirect('brachy_session_edit', mr_no=patient.mr_no, course_id=course_id, session_id=session_id)
             return redirect('examination_detail', mr_no=patient.mr_no, enc_type=enc_slug)
-        return redirect('ibs_diagram', encounter_id=encounter.clinical_id)
+        params = []
+        if return_to:
+            params.append(f"return_to={return_to}")
+        if course_id:
+            params.append(f"course_id={course_id}")
+        if session_id:
+            params.append(f"session_id={session_id}")
+        query = ("?" + "&".join(params)) if params else ""
+        return redirect(f"/clinical/encounter/{encounter.clinical_id}/diagram/{query}")
 
     # Copy findings from prior_encounter to current encounter
     copied_count = 0
@@ -868,8 +992,18 @@ def auto_populate_previous_diagram_view(request, encounter_id):
     messages.success(request, f"Previous examination findings successfully auto-populated from {source_label} ({copied_count} anatomical zone(s) mapped).")
 
     if request.GET.get('redirect') == 'exam':
+        if return_to == 'brachy_session' and course_id and session_id:
+            return redirect('brachy_session_edit', mr_no=patient.mr_no, course_id=course_id, session_id=session_id)
         return redirect('examination_detail', mr_no=patient.mr_no, enc_type=enc_slug)
-    return redirect('ibs_diagram', encounter_id=encounter.clinical_id)
+    params = []
+    if return_to:
+        params.append(f"return_to={return_to}")
+    if course_id:
+        params.append(f"course_id={course_id}")
+    if session_id:
+        params.append(f"session_id={session_id}")
+    query = ("?" + "&".join(params)) if params else ""
+    return redirect(f"/clinical/encounter/{encounter.clinical_id}/diagram/{query}")
 
 
 @login_required

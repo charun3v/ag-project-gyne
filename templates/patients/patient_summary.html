@@ -135,6 +135,13 @@
                         {% if h.previous_surgery %}• Prior Surgery: {{ h.previous_surgery_details }}<br>{% endif %}
                     </div>
                 </div>
+                {% if h.lmp_date or h.obstetric_formula %}
+                    <div style="margin-top: 6px; padding: 4px 6px; background: #f4f7fb; border: 1px solid #d8e2ec; border-radius: 2px;">
+                        {% if h.lmp_date %}<strong>LMP:</strong> {{ h.lmp_date|date:'d-M-Y' }}{% endif %}
+                        {% if h.lmp_date and h.obstetric_formula %} &nbsp;|&nbsp; {% endif %}
+                        {% if h.obstetric_formula %}<strong>Obstetric:</strong> {{ h.obstetric_formula }}{% endif %}
+                    </div>
+                {% endif %}
                 {% if h.hpi %}
                     <div style="margin-top: 6px;"><strong>HPI:</strong> {{ h.hpi }}</div>
                 {% endif %}
@@ -165,8 +172,9 @@
                             {% else %}Free{% endif %}
                         </div>
                         <div>
-                            <strong>Rectal / Bladder:</strong>
-                            Rectal: {% if enc.rectal_invasion %}Involved{% else %}Free{% endif %} | 
+                            <strong>Rectal / Vaginal / Bladder:</strong>
+                            Rectal: {% if enc.rectal_invasion %}Involved{% else %}Free{% endif %} |
+                            Vaginal: {{ enc.vaginal_invasion_display }} |
                             Bladder: {% if enc.bladder_invasion %}Involved{% else %}Free{% endif %}
                         </div>
                         <div>
@@ -306,6 +314,17 @@
                         <div>Delivered Fractions: <strong>{{ br.total_fractions_delivered }} / {{ br.total_fractions_planned }}</strong> planned (Prescription: {{ br.prescription_dose_gy|default:0 }} Gy)</div>
                         <div>Dates: {{ br.brachy_start_date|date:'d-M-Y'|default:'-' }} to {{ br.brachy_end_date|date:'d-M-Y'|default:'-' }}</div>
                         <div>Applications Logged: {{ br.sessions.count }} | Status: <strong>{{ br.get_treatment_status_display|default:'Planned' }}</strong>{% if br.compliance_reason %} <span style="color: #b71c1c; font-size: 11px;">(Reason: {{ br.compliance_reason.reason_name }}{% if br.compliance_reason_other %} &mdash; {{ br.compliance_reason_other }}{% endif %})</span>{% endif %}</div>
+                        {% for bs in br.sessions.all %}
+                            {% if bs.session_number > 1 or bs.clinical_notes or bs.clinical_encounter %}
+                                <div style="font-size: 10.5px; color: #1e3a8a; margin-top: 2px; padding-left: 8px; border-left: 2px solid #93c5fd;">
+                                    <strong>App #{{ bs.session_number }} ({{ bs.session_date|date:'d-M-Y' }}):</strong>
+                                    {{ bs.clinical_notes|default:'No written notes'|truncatechars:100 }}
+                                    {% if bs.clinical_encounter %}
+                                        (SVG zones: {{ bs.clinical_encounter.active_svg_findings.count }})
+                                    {% endif %}
+                                </div>
+                            {% endif %}
+                        {% endfor %}
                         <div>Approval: {% if br.is_approved %}<span style="color: #2e7d32; font-weight: bold;">🔒 Approved by {{ br.approved_by }} ({{ br.approved_on|date:'d-M-Y' }})</span>{% else %}<span style="color: #874d00;">📝 Draft</span>{% endif %}</div>
                     </div>
                 {% empty %}

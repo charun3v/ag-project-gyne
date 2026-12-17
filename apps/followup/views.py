@@ -296,6 +296,17 @@ def followup_form_view(request, mr_no, followup_id=None):
                 enc.para_extent_right_cm = None
 
             enc.rectal_invasion = request.POST.get('exam_rectal_invasion') in ['1', 'yes', 'true', True]
+            enc.vaginal_invasion = request.POST.get('exam_vaginal_invasion') in ['1', 'yes', 'true', True]
+            if enc.vaginal_invasion:
+                enc.vaginal_extent = (request.POST.get('exam_vaginal_extent') or '').strip() or None
+                dist_raw = (request.POST.get('exam_vaginal_distal_introitus_cm') or '').strip()
+                try:
+                    enc.vaginal_distal_introitus_cm = float(dist_raw) if dist_raw else None
+                except (ValueError, TypeError):
+                    enc.vaginal_distal_introitus_cm = None
+            else:
+                enc.vaginal_extent = None
+                enc.vaginal_distal_introitus_cm = None
             enc.bladder_invasion = request.POST.get('exam_bladder_invasion') in ['1', 'yes', 'true', True]
 
             enc.tumour_size_cm = float(request.POST.get('exam_tumour_size_cm')) if request.POST.get('exam_tumour_size_cm') else None

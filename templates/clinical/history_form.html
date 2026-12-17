@@ -24,12 +24,51 @@
         <form method="post" action="">
             {% csrf_token %}
 
-            <div style="display: flex; gap: 10px; margin-bottom: 12px; align-items: center;">
+            <div style="display: flex; gap: 18px; margin-bottom: 12px; align-items: flex-end; flex-wrap: wrap; background: #f4f7fb; border: 1px solid #d0dae5; padding: 8px 12px; border-radius: 3px;">
                 <div>
                     <label class="access-label" style="font-weight: bold;">History Snapshot Date</label>
                     <input type="date" name="snapshot_date" 
                            value="{% if history and history.snapshot_date %}{{ history.snapshot_date|date:'Y-m-d' }}{% elif patient.date_of_registration %}{{ patient.date_of_registration|date:'Y-m-d' }}{% else %}{% now 'Y-m-d' %}{% endif %}" 
-                           class="access-input" style="width: 160px;">
+                           class="access-input" style="width: 150px;">
+                </div>
+                <div>
+                    <label class="access-label" style="font-weight: bold; color: #003366;">Last Menstrual Period (LMP)</label>
+                    <input type="date" name="lmp_date" 
+                           value="{% if posted_lmp %}{{ posted_lmp }}{% elif history and history.lmp_date %}{{ history.lmp_date|date:'Y-m-d' }}{% endif %}" 
+                           class="access-input" style="width: 150px;">
+                </div>
+                <div>
+                    <label class="access-label" style="font-weight: bold; color: #003366;">Obstetric History (G / P / L / A)</label>
+                    <div style="display: flex; gap: 8px; align-items: center;">
+                        <label style="font-size: 11px; font-weight: bold; display: flex; align-items: center; gap: 3px;">
+                            G
+                            <input type="number" name="gravida" min="0" max="99" step="1" maxlength="2"
+                                   value="{% if posted_g != None %}{{ posted_g }}{% elif history and history.gravida != None %}{{ history.gravida }}{% endif %}"
+                                   class="access-input" style="width: 44px; text-align: center; font-weight: bold; padding: 3px 4px;"
+                                   oninput="this.value=this.value.replace(/[^0-9]/g,'').slice(0,2)" placeholder="__">
+                        </label>
+                        <label style="font-size: 11px; font-weight: bold; display: flex; align-items: center; gap: 3px;">
+                            P
+                            <input type="number" name="para" min="0" max="99" step="1" maxlength="2"
+                                   value="{% if posted_p != None %}{{ posted_p }}{% elif history and history.para != None %}{{ history.para }}{% endif %}"
+                                   class="access-input" style="width: 44px; text-align: center; font-weight: bold; padding: 3px 4px;"
+                                   oninput="this.value=this.value.replace(/[^0-9]/g,'').slice(0,2)" placeholder="__">
+                        </label>
+                        <label style="font-size: 11px; font-weight: bold; display: flex; align-items: center; gap: 3px;">
+                            L
+                            <input type="number" name="live_births" min="0" max="99" step="1" maxlength="2"
+                                   value="{% if posted_l != None %}{{ posted_l }}{% elif history and history.live_births != None %}{{ history.live_births }}{% endif %}"
+                                   class="access-input" style="width: 44px; text-align: center; font-weight: bold; padding: 3px 4px;"
+                                   oninput="this.value=this.value.replace(/[^0-9]/g,'').slice(0,2)" placeholder="__">
+                        </label>
+                        <label style="font-size: 11px; font-weight: bold; display: flex; align-items: center; gap: 3px;">
+                            A
+                            <input type="number" name="abortions" min="0" max="99" step="1" maxlength="2"
+                                   value="{% if posted_a != None %}{{ posted_a }}{% elif history and history.abortions != None %}{{ history.abortions }}{% endif %}"
+                                   class="access-input" style="width: 44px; text-align: center; font-weight: bold; padding: 3px 4px;"
+                                   oninput="this.value=this.value.replace(/[^0-9]/g,'').slice(0,2)" placeholder="__">
+                        </label>
+                    </div>
                 </div>
             </div>
 

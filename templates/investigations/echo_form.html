@@ -1,0 +1,76 @@
+{% extends 'base.html' %}
+
+{% block title %}{% if echo %}Edit Echocardiogram{% else %}New Echocardiogram{% endif %} - {{ patient.mr_no }}{% endblock %}
+
+{% block content %}
+<div class="patient-banner">
+    <div>
+        <span class="pt-name">{{ patient.pt_name }}</span>
+        <span class="pt-meta"> (MR No: <strong>{{ patient.mr_no }}</strong> | {{ patient.age }}y / {{ patient.sex }})</span>
+    </div>
+    <div>
+        <span class="pt-badge">Echocardiogram (Cardiac Evaluation)</span>
+    </div>
+</div>
+
+<div class="access-subform">
+    <div class="access-subform-header">
+        <span>❤️ frmEchocardiogram: 2D Echocardiography &amp; Ejection Fraction</span>
+        <div style="font-weight: normal; font-size: 11px;">
+            <a href="{% url 'investigations_hub' patient.mr_no %}?tab=echo" style="color: #fff; text-decoration: underline;">Back to Hub</a>
+        </div>
+    </div>
+    <div class="access-subform-body">
+        <form method="post" action="">
+            {% csrf_token %}
+            {% if return_to %}<input type="hidden" name="return_to" value="{{ return_to }}">{% endif %}
+            {% if fu_id %}<input type="hidden" name="fu_id" value="{{ fu_id }}">{% endif %}
+
+            <div style="display: grid; grid-template-columns: 180px 200px 200px; gap: 12px; margin-bottom: 12px;">
+                <div>
+                    <label class="access-label" style="font-weight: bold; color: #b00000;">Echocardiogram Date *</label>
+                    <input type="date" name="echo_date"
+                           value="{% if echo and echo.echo_date %}{{ echo.echo_date|date:'Y-m-d' }}{% else %}{% now 'Y-m-d' %}{% endif %}"
+                           class="access-input" required>
+                </div>
+                <div>
+                    <label class="access-label" style="font-weight: bold; color: #003366;">Ejection Fraction (%)</label>
+                    <input type="number" step="0.1" min="0" max="100" name="ejection_fraction"
+                           value="{% if echo and echo.ejection_fraction != None %}{{ echo.ejection_fraction }}{% endif %}"
+                           class="access-input" style="font-weight: bold;" placeholder="e.g. 60">
+                </div>
+                <div>
+                    <label class="access-label">Report / Lab Ref No.</label>
+                    <input type="text" name="lab_reference_no"
+                           value="{% if echo %}{{ echo.lab_reference_no|default:'' }}{% endif %}"
+                           class="access-input" placeholder="e.g. ECHO-2026-102">
+                </div>
+            </div>
+
+            <div style="margin-bottom: 12px;">
+                <label class="access-label" style="font-weight: bold; color: #003366;">Findings</label>
+                <textarea name="findings" class="access-textarea" rows="4"
+                          placeholder="Chamber dimensions, wall motion, valvular function, diastolic dysfunction, pulmonary artery pressure, pericardial effusion...">{% if echo %}{{ echo.findings|default:'' }}{% endif %}</textarea>
+            </div>
+
+            <div style="display: flex; gap: 8px; align-items: center; background: #e0e6ed; padding: 8px; border: 1px solid #b8c4d2;">
+                <button type="submit" name="save_stay" value="1" class="btn-access btn-primary-action">
+                    💾 Save Echocardiogram
+                </button>
+                <button type="submit" name="save_return" value="1" class="btn-access" style="background: #003366; color: #fff; font-weight: bold;">
+                    ➡️ Save and return to Investigation page
+                </button>
+                {% if return_to == 'followup' %}
+                <a href="{% if fu_id %}{% url 'followup_edit' patient.mr_no fu_id %}{% else %}{% url 'followup_list' patient.mr_no %}{% endif %}" class="btn-access" style="color: #666;">
+                    ✖️ Cancel / Back to Follow-Up
+                </a>
+                {% else %}
+                <a href="{% url 'investigations_hub' patient.mr_no %}?tab=echo" class="btn-access" style="color: #666;">
+                    ✖️ Cancel / Back
+                </a>
+                {% endif %}
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

@@ -52,7 +52,7 @@ from systemic.models import (
 )
 from investigations.models import (
     BloodInvestigation, PathologyInvestigation, ImagingInvestigation,
-    MRIPelvisDetail, MolecularInvestigation,
+    MRIPelvisDetail, MolecularInvestigation, EchocardiogramInvestigation,
     ImagingType, ImagingSite, PathSpecimen, PathBiopsySite, PathType
 )
 from followup.models import (
@@ -243,6 +243,7 @@ def get_model_dump_data() -> dict:
         ('investigations.imaginginvestigation', ImagingInvestigation.objects.all()),
         ('investigations.mripelvisdetail', MRIPelvisDetail.objects.all()),
         ('investigations.molecularinvestigation', MolecularInvestigation.objects.all()),
+        ('investigations.echocardiograminvestigation', EchocardiogramInvestigation.objects.all()),
         # Follow-Up
         ('followup.followupstatus', FollowUpStatus.objects.all()),
     ]
