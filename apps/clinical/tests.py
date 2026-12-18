@@ -1,8 +1,11 @@
 from datetime import date, timedelta
 from io import BytesIO
+import os
+import subprocess
+import sys
 
 from django.contrib.auth.models import User
-from django.test import TestCase, Client
+from django.test import TestCase, Client, override_settings
 from django.urls import reverse
 from pypdf import PdfReader
 
@@ -450,3 +453,56 @@ class ClinicalAndPdfUpdatesTests(TestCase):
             self.assertEqual(resp.status_code, 200, url)
             self.assertContains(resp, "Return to Patient Dashboard")
             self.assertContains(resp, patient_dash_url)
+
+    def test_https_proxy_settings_and_csrf_post(self):
+        env = os.environ.copy()
+        env["DJANGO_HTTPS"] = "True"
+        env["LAN_HTTPS_PORT"] = "8002"
+        env["DJANGO_DEBUG"] = "False"
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import gynae_oncology.settings as s; "
+                    "assert s.DEBUG is False; "
+                    "assert s.SESSION_COOKIE_SECURE is True; "
+                    "assert s.CSRF_COOKIE_SECURE is True; "
+                    "assert s.SECURE_PROXY_SSL_HEADER == ('HTTP_X_FORWARDED_PROTO', 'https'); "
+                    "assert s.USE_X_FORWARDED_HOST is True; "
+                    "assert 'https://192.168.5.99:8002' in s.CSRF_TRUSTED_ORIGINS; "
+                    "assert not hasattr(s, 'SECURE_HSTS_SECONDS')"
+                ),
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+        with override_settings(
+            SECURE_PROXY_SSL_HEADER=("HTTP_X_FORWARDED_PROTO", "https"),
+            USE_X_FORWARDED_HOST=True,
+            CSRF_TRUSTED_ORIGINS=["https://192.168.5.99:8002"],
+        ):
+            csrf_client = Client(enforce_csrf_checks=True)
+            csrf_client.force_login(self.user)
+            get_resp = csrf_client.get(
+                reverse("history_detail", args=[self.patient.mr_no]),
+                HTTP_X_FORWARDED_PROTO="https",
+                HTTP_HOST="192.168.5.99:8002",
+            )
+            csrf_token = get_resp.cookies["csrftoken"].value
+            post_resp = csrf_client.post(
+                reverse("history_detail", args=[self.patient.mr_no]),
+                {
+                    "csrfmiddlewaretoken": csrf_token,
+                    "snapshot_date": "2026-11-01",
+                    "save_stay": "1",
+                },
+                HTTP_X_FORWARDED_PROTO="https",
+                HTTP_HOST="192.168.5.99:8002",
+                HTTP_ORIGIN="https://192.168.5.99:8002",
+            )
+            self.assertEqual(post_resp.status_code, 302)

@@ -1,0 +1,20 @@
+{
+    admin off
+}
+
+# Gynaecological Oncology Database — LAN HTTPS Reverse Proxy
+# Terminates TLS (internal CA) on port 8002 and forwards traffic internally
+# to Waitress on 127.0.0.1:18002 with X-Forwarded-Proto=https.
+https://192.168.5.99:8002, https://localhost:8002, https://127.0.0.1:8002 {
+    tls internal
+
+    handle_path /static/* {
+        root * ./staticfiles
+        file_server
+    }
+
+    reverse_proxy 127.0.0.1:18002 {
+        header_up X-Forwarded-Proto https
+        header_up X-Forwarded-Host {host}
+    }
+}

@@ -5,6 +5,7 @@ Cross-platform compatible: Windows 10/11 native & Ubuntu Linux.
 """
 
 from pathlib import Path
+import importlib.util
 import os
 import sys
 import hashlib
@@ -36,8 +37,25 @@ except ImportError:
     pass
 
 SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', 'django-insecure-gynae-mdt-oncology-database-key-2026')
-DEBUG = True
-ALLOWED_HOSTS = ['*']
+DEBUG = os.getenv('DJANGO_DEBUG', 'True').lower() in ('1', 'true', 'yes')
+ALLOWED_HOSTS = [
+    h.strip()
+    for h in os.getenv('DJANGO_ALLOWED_HOSTS', '*').split(',')
+    if h.strip()
+] or ['*']
+
+LAN_HTTPS_PORT = os.getenv('LAN_HTTPS_PORT', '8002').strip() or '8002'
+USE_HTTPS = os.getenv('DJANGO_HTTPS', os.getenv('USE_HTTPS', 'False')).lower() in ('1', 'true', 'yes')
+
+_trusted_origins = os.getenv('DJANGO_CSRF_TRUSTED_ORIGINS', '').strip()
+if _trusted_origins:
+    CSRF_TRUSTED_ORIGINS = [o.strip() for o in _trusted_origins.split(',') if o.strip()]
+elif USE_HTTPS:
+    CSRF_TRUSTED_ORIGINS = [
+        f'https://192.168.5.99:{LAN_HTTPS_PORT}',
+        f'https://localhost:{LAN_HTTPS_PORT}',
+        f'https://127.0.0.1:{LAN_HTTPS_PORT}',
+    ]
 
 # Application definition
 INSTALLED_APPS = [
@@ -61,6 +79,11 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    *(
+        ['whitenoise.middleware.WhiteNoiseMiddleware']
+        if importlib.util.find_spec('whitenoise') is not None
+        else []
+    ),
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -149,3 +172,15 @@ LOGIN_REDIRECT_URL = 'dashboard'
 LOGOUT_REDIRECT_URL = 'login'
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# Reverse-proxy HTTPS settings (enabled only when DJANGO_HTTPS=True so local HTTP stays seamless)
+if USE_HTTPS:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    USE_X_FORWARDED_HOST = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    # Keep HSTS disabled by default so sibling HTTP services on the same LAN IP are unaffected
+    _hsts_seconds = int(os.getenv('DJANGO_HSTS_SECONDS', '0') or 0)
+    if _hsts_seconds > 0:
+        SECURE_HSTS_SECONDS = _hsts_seconds
+        SECURE_HSTS_INCLUDE_SUBDOMAINS = True
