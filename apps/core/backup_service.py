@@ -35,7 +35,7 @@ from django.core.files.storage import default_storage
 from core.models import AppSetting, AuditLog
 from patients.models import Patient
 from clinical.models import (
-    ClinicalHistory, Diagnosis, Encounter, ClinicalSVGFinding,
+    ClinicalHistory, Diagnosis, Encounter, ClinicalSVGFinding, SurgeryRecord,
     PrimarySite, Histology, Grade, StagingSystem, BasisOfDiagnosis, ECOGScore, EncounterType, SVGRegion
 )
 from radiotherapy.models import (
@@ -52,12 +52,14 @@ from systemic.models import (
 )
 from investigations.models import (
     BloodInvestigation, PathologyInvestigation, ImagingInvestigation,
-    MRIPelvisDetail, MolecularInvestigation, EchocardiogramInvestigation,
+    MRIPelvisDetail, MRINodalStation, MolecularInvestigation, MolecularResult,
+    EchocardiogramInvestigation,
     ImagingType, ImagingSite, PathSpecimen, PathBiopsySite, PathType
 )
 from followup.models import (
     FollowUpStatus, DiseaseStatus, FollowUpContactType, ProxyStatus, RecurrenceSite, CauseOfDeath
 )
+from documents.models import PatientDocument
 
 
 BACKUP_SETTING_KEY = 'backup_destination_folder'
@@ -213,39 +215,44 @@ def get_model_dump_data() -> dict:
     models_to_export = [
         # Lookups & Core
         ('core.appsetting', AppSetting.objects.all()),
-        # Patients
-        ('patients.patient', Patient.objects.all()),
-        # Clinical
-        ('clinical.clinicalhistory', ClinicalHistory.objects.all()),
-        ('clinical.diagnosis', Diagnosis.objects.all()),
-        ('clinical.encounter', Encounter.objects.all()),
-        ('clinical.clinicalsvgfinding', ClinicalSVGFinding.objects.all()),
+        # Patients (active records only; never re-export deleted patients)
+        ('patients.patient', Patient.objects.filter(soft_deleted=False)),
+        # Clinical (active records only to avoid re-importing soft-deleted tombstones)
+        ('clinical.clinicalhistory', ClinicalHistory.objects.filter(soft_deleted=False)),
+        ('clinical.diagnosis', Diagnosis.objects.filter(soft_deleted=False)),
+        ('clinical.encounter', Encounter.objects.filter(soft_deleted=False)),
+        ('clinical.clinicalsvgfinding', ClinicalSVGFinding.objects.filter(soft_deleted=False)),
+        ('clinical.surgeryrecord', SurgeryRecord.objects.filter(soft_deleted=False)),
         # Radiotherapy
-        ('radiotherapy.ebrtcourse', EBRTCourse.objects.all()),
-        ('radiotherapy.ebrtcoursesite', EBRTCourseSite.objects.all()),
-        ('radiotherapy.ebrtinterruption', EBRTInterruption.objects.all()),
-        ('radiotherapy.brachycourse', BrachyCourse.objects.all()),
-        ('radiotherapy.brachysession', BrachySession.objects.all()),
-        ('radiotherapy.brachyfraction', BrachyFraction.objects.all()),
+        ('radiotherapy.ebrtcourse', EBRTCourse.objects.filter(soft_deleted=False)),
+        ('radiotherapy.ebrtcoursesite', EBRTCourseSite.objects.filter(ebrt_course__soft_deleted=False)),
+        ('radiotherapy.ebrtinterruption', EBRTInterruption.objects.filter(ebrt_course__soft_deleted=False)),
+        ('radiotherapy.brachycourse', BrachyCourse.objects.filter(soft_deleted=False)),
+        ('radiotherapy.brachysession', BrachySession.objects.filter(brachy_course__soft_deleted=False)),
+        ('radiotherapy.brachyfraction', BrachyFraction.objects.filter(brachy_session__brachy_course__soft_deleted=False)),
         # Systemic
-        ('systemic.nactcourse', NACTCourse.objects.all()),
-        ('systemic.nactcycle', NACTCycle.objects.all()),
-        ('systemic.nactdrug', NACTDrug.objects.all()),
-        ('systemic.concurrentchemocourse', ConcurrentChemoCourse.objects.all()),
-        ('systemic.concurrentchemocycle', ConcurrentChemoCycle.objects.all()),
-        ('systemic.concurrentchemodrug', ConcurrentChemoDrug.objects.all()),
-        ('systemic.adjuvantchemocourse', AdjuvantChemoCourse.objects.all()),
-        ('systemic.adjuvantchemocycle', AdjuvantChemoCycle.objects.all()),
-        ('systemic.adjuvantchemodrug', AdjuvantChemoDrug.objects.all()),
+        ('systemic.nactcourse', NACTCourse.objects.filter(soft_deleted=False)),
+        ('systemic.nactcycle', NACTCycle.objects.filter(course__soft_deleted=False)),
+        ('systemic.nactdrug', NACTDrug.objects.filter(cycle__course__soft_deleted=False)),
+        ('systemic.concurrentchemocourse', ConcurrentChemoCourse.objects.filter(soft_deleted=False)),
+        ('systemic.concurrentchemocycle', ConcurrentChemoCycle.objects.filter(course__soft_deleted=False)),
+        ('systemic.concurrentchemodrug', ConcurrentChemoDrug.objects.filter(cycle__course__soft_deleted=False)),
+        ('systemic.adjuvantchemocourse', AdjuvantChemoCourse.objects.filter(soft_deleted=False)),
+        ('systemic.adjuvantchemocycle', AdjuvantChemoCycle.objects.filter(course__soft_deleted=False)),
+        ('systemic.adjuvantchemodrug', AdjuvantChemoDrug.objects.filter(cycle__course__soft_deleted=False)),
         # Investigations
-        ('investigations.bloodinvestigation', BloodInvestigation.objects.all()),
-        ('investigations.pathologyinvestigation', PathologyInvestigation.objects.all()),
-        ('investigations.imaginginvestigation', ImagingInvestigation.objects.all()),
-        ('investigations.mripelvisdetail', MRIPelvisDetail.objects.all()),
-        ('investigations.molecularinvestigation', MolecularInvestigation.objects.all()),
-        ('investigations.echocardiograminvestigation', EchocardiogramInvestigation.objects.all()),
+        ('investigations.bloodinvestigation', BloodInvestigation.objects.filter(soft_deleted=False)),
+        ('investigations.pathologyinvestigation', PathologyInvestigation.objects.filter(soft_deleted=False)),
+        ('investigations.imaginginvestigation', ImagingInvestigation.objects.filter(soft_deleted=False)),
+        ('investigations.mripelvisdetail', MRIPelvisDetail.objects.filter(imaging__soft_deleted=False)),
+        ('investigations.mrinodalstation', MRINodalStation.objects.filter(mri_detail__imaging__soft_deleted=False)),
+        ('investigations.molecularinvestigation', MolecularInvestigation.objects.filter(soft_deleted=False)),
+        ('investigations.molecularresult', MolecularResult.objects.filter(molecular__soft_deleted=False)),
+        ('investigations.echocardiograminvestigation', EchocardiogramInvestigation.objects.filter(soft_deleted=False)),
         # Follow-Up
-        ('followup.followupstatus', FollowUpStatus.objects.all()),
+        ('followup.followupstatus', FollowUpStatus.objects.filter(soft_deleted=False)),
+        # Documents & Media Metadata
+        ('documents.patientdocument', PatientDocument.objects.filter(patient__soft_deleted=False)),
     ]
 
     dump = {}
@@ -274,19 +281,19 @@ def create_backup(user=None, notes: str = "", is_safety: bool = False, custom_fo
     zip_filename = f"{prefix}_{timestamp_str}.zip"
     zip_path = os.path.join(dest_folder, zip_filename)
 
-    # Gather data counts for manifest
-    total_pts = Patient.objects.count()
-    total_encs = Encounter.objects.count()
-    total_diags = Diagnosis.objects.count()
-    total_ebrt = EBRTCourse.objects.count()
-    total_brachy = BrachyCourse.objects.count()
-    total_nact = NACTCourse.objects.count()
-    total_concurrent = ConcurrentChemoCourse.objects.count()
-    total_adjuvant = AdjuvantChemoCourse.objects.count()
+    # Gather active data counts for manifest
+    total_pts = Patient.objects.filter(soft_deleted=False).count()
+    total_encs = Encounter.objects.filter(soft_deleted=False).count()
+    total_diags = Diagnosis.objects.filter(soft_deleted=False).count()
+    total_ebrt = EBRTCourse.objects.filter(soft_deleted=False).count()
+    total_brachy = BrachyCourse.objects.filter(soft_deleted=False).count()
+    total_nact = NACTCourse.objects.filter(soft_deleted=False).count()
+    total_concurrent = ConcurrentChemoCourse.objects.filter(soft_deleted=False).count()
+    total_adjuvant = AdjuvantChemoCourse.objects.filter(soft_deleted=False).count()
     total_bloods = BloodInvestigation.objects.count()
     total_path = PathologyInvestigation.objects.count()
-    total_imaging = ImagingInvestigation.objects.count()
-    total_followups = FollowUpStatus.objects.count()
+    total_imaging = ImagingInvestigation.objects.filter(soft_deleted=False).count()
+    total_followups = FollowUpStatus.objects.filter(soft_deleted=False).count()
 
     # Dump models
     model_data = get_model_dump_data()
@@ -318,10 +325,10 @@ def create_backup(user=None, notes: str = "", is_safety: bool = False, custom_fo
     }
     manifest_bytes = json.dumps(manifest, indent=2).encode('utf-8')
 
-    # SQLite Snapshot
+    # SQLite Snapshot (only when running on SQLite backend)
     db_path = str(settings.DATABASES['default']['NAME'])
     sqlite_bytes = None
-    if os.path.exists(db_path):
+    if connection.vendor == 'sqlite' and os.path.exists(db_path):
         # Use sqlite3 online backup API for a 100% consistent read without locking
         try:
             src_conn = sqlite3.connect(db_path)
@@ -393,8 +400,7 @@ def _update_fields_if_empty(existing_obj, incoming_fields: dict, exclude_fields:
     Never overwrites existing non-empty values.
     Returns True if any field was changed.
     """
-    if exclude_fields is None:
-        exclude_fields = {'mr_no', 'entered_by', 'entered_on', 'soft_deleted'}
+    exclude_fields = set(exclude_fields or set()) | {'mr_no', 'entered_by', 'entered_on', 'soft_deleted'}
 
     changed = False
     for field in existing_obj._meta.fields:
@@ -407,13 +413,18 @@ def _update_fields_if_empty(existing_obj, incoming_fields: dict, exclude_fields:
         in_val = incoming_fields[fname]
         curr_val = getattr(existing_obj, fname, None)
 
-        # Handle BooleanField: merge True flags without resetting existing True
+        # Handle BooleanField: support nullable tri-state without losing True or False
         if field.get_internal_type() == 'BooleanField':
-            in_bool = bool(in_val)
-            curr_bool = bool(curr_val)
-            if in_bool and not curr_bool:
-                setattr(existing_obj, fname, True)
-                changed = True
+            if field.null:
+                if curr_val is None and in_val is not None:
+                    setattr(existing_obj, fname, bool(in_val))
+                    changed = True
+            else:
+                in_bool = bool(in_val)
+                curr_bool = bool(curr_val)
+                if in_bool and not curr_bool:
+                    setattr(existing_obj, fname, True)
+                    changed = True
             continue
 
         # Check if existing value is empty / missing
@@ -491,6 +502,7 @@ def import_backup_archive(file_or_path, user=None, skip_safety_backup: bool = Fa
         'chemo_merged': 0,
         'investigations_merged': 0,
         'followups_merged': 0,
+        'documents_merged': 0,
         'media_files_imported': 0,
         'messages': [],
         'errors': [],
@@ -544,8 +556,8 @@ def import_backup_archive(file_or_path, user=None, skip_safety_backup: bool = Fa
                     with open(dest_media_path, 'wb') as mf:
                         mf.write(zf.read(name))
                     stats['media_files_imported'] += 1
-                except Exception:
-                    pass
+                except Exception as media_err:
+                    stats['errors'].append(f"Failed to extract media file '{name}': {media_err}")
 
     zf.close()
 
@@ -570,11 +582,14 @@ def import_backup_archive(file_or_path, user=None, skip_safety_backup: bool = Fa
             for rec in patient_records:
                 mr = str(rec['pk']).strip()
                 fields = rec['fields']
+                if fields.get('soft_deleted'):
+                    # Never import soft-deleted patient tombstones or re-delete a live patient
+                    continue
 
                 existing_pt = Patient.objects.filter(mr_no__iexact=mr).first()
                 if existing_pt:
                     mr_no_map[mr] = existing_pt
-                    changed = _update_fields_if_empty(existing_pt, fields, exclude_fields={'mr_no'})
+                    changed = _update_fields_if_empty(existing_pt, fields, exclude_fields={'mr_no', 'soft_deleted'})
                     if changed:
                         existing_pt.last_modified_by = user.username if user else 'backup_import'
                         existing_pt.save()
@@ -594,12 +609,20 @@ def import_backup_archive(file_or_path, user=None, skip_safety_backup: bool = Fa
             hist_records = model_data.get('clinical.clinicalhistory', [])
             for rec in hist_records:
                 fields = rec['fields']
+                if fields.get('soft_deleted'):
+                    continue
                 pt_key = str(fields.get('patient')).strip()
                 target_pt = mr_no_map.get(pt_key) or Patient.objects.filter(mr_no__iexact=pt_key).first()
                 if not target_pt:
+                    stats['errors'].append(f"ClinicalHistory skipped: patient '{pt_key}' could not be resolved.")
                     continue
 
-                existing_hist = target_pt.histories.filter(soft_deleted=False).first()
+                snap_date = fields.get('snapshot_date')
+                hist_qs = target_pt.histories.filter(soft_deleted=False)
+                if snap_date is not None:
+                    existing_hist = hist_qs.filter(snapshot_date=snap_date).first()
+                else:
+                    existing_hist = hist_qs.filter(snapshot_date__isnull=True).first()
                 if existing_hist:
                     changed = _update_fields_if_empty(existing_hist, fields, exclude_fields={'history_id', 'patient'})
                     if changed:
@@ -616,15 +639,21 @@ def import_backup_archive(file_or_path, user=None, skip_safety_backup: bool = Fa
             diag_records = model_data.get('clinical.diagnosis', [])
             for rec in diag_records:
                 fields = rec['fields']
+                if fields.get('soft_deleted'):
+                    continue
                 pt_key = str(fields.get('patient')).strip()
                 target_pt = mr_no_map.get(pt_key) or Patient.objects.filter(mr_no__iexact=pt_key).first()
                 if not target_pt:
+                    stats['errors'].append(f"Diagnosis skipped: patient '{pt_key}' could not be resolved.")
                     continue
 
                 site_id = fields.get('primary_site')
-                existing_diag = target_pt.diagnoses.filter(primary_site_id=site_id, soft_deleted=False).first()
-                if not existing_diag:
-                    existing_diag = target_pt.diagnoses.filter(soft_deleted=False).first()
+                diag_date = fields.get('date_of_diagnosis')
+                diag_qs = target_pt.diagnoses.filter(primary_site_id=site_id, soft_deleted=False)
+                if diag_date is not None:
+                    existing_diag = diag_qs.filter(date_of_diagnosis=diag_date).first()
+                else:
+                    existing_diag = diag_qs.filter(date_of_diagnosis__isnull=True).first()
 
                 if existing_diag:
                     changed = _update_fields_if_empty(existing_diag, fields, exclude_fields={'diagnosis_id', 'patient'})
@@ -639,18 +668,46 @@ def import_backup_archive(file_or_path, user=None, skip_safety_backup: bool = Fa
                     stats['diagnoses_merged'] += 1
 
             # --- D. ENCOUNTERS & EXAMINATIONS ---
+            claimed_encounter_ids = set()
             enc_records = model_data.get('clinical.encounter', [])
             for rec in enc_records:
                 old_id = rec['pk']
                 fields = rec['fields']
+                if fields.get('soft_deleted'):
+                    continue
                 pt_key = str(fields.get('patient')).strip()
                 target_pt = mr_no_map.get(pt_key) or Patient.objects.filter(mr_no__iexact=pt_key).first()
                 if not target_pt:
+                    stats['errors'].append(f"Encounter #{old_id} skipped: patient '{pt_key}' could not be resolved.")
                     continue
 
                 enc_type_id = fields.get('encounter_type')
-                existing_enc = target_pt.encounters.filter(encounter_type_id=enc_type_id, soft_deleted=False).first()
+                enc_date = fields.get('encounter_date')
+                enc_qs = target_pt.encounters.filter(
+                    encounter_type_id=enc_type_id, soft_deleted=False
+                ).exclude(clinical_id__in=claimed_encounter_ids)
+                if enc_date is not None:
+                    enc_qs = enc_qs.filter(encounter_date=enc_date)
+                else:
+                    enc_qs = enc_qs.filter(encounter_date__isnull=True)
+
+                in_findings = (fields.get('examination_findings') or '').strip()
+                in_entered = str(fields.get('entered_on') or '')[:19]
+                existing_enc = None
+                candidates = list(enc_qs.order_by('clinical_id'))
+                for cand in candidates:
+                    if in_entered and str(cand.entered_on or '')[:19] == in_entered:
+                        existing_enc = cand
+                        break
+                if not existing_enc:
+                    for cand in candidates:
+                        c_findings = (cand.examination_findings or '').strip()
+                        if not (c_findings and in_findings and c_findings != in_findings):
+                            existing_enc = cand
+                            break
+
                 if existing_enc:
+                    claimed_encounter_ids.add(existing_enc.clinical_id)
                     encounter_map[old_id] = existing_enc
                     changed = _update_fields_if_empty(existing_enc, fields, exclude_fields={'clinical_id', 'patient'})
                     if changed:
@@ -661,6 +718,7 @@ def import_backup_archive(file_or_path, user=None, skip_safety_backup: bool = Fa
                     _populate_model_fields(new_enc, fields, exclude_fields={'clinical_id', 'patient'})
                     new_enc.entered_by = user.username if user else 'backup_import'
                     new_enc.save()
+                    claimed_encounter_ids.add(new_enc.clinical_id)
                     encounter_map[old_id] = new_enc
                     stats['encounters_merged'] += 1
 
@@ -668,13 +726,16 @@ def import_backup_archive(file_or_path, user=None, skip_safety_backup: bool = Fa
             svg_records = model_data.get('clinical.clinicalsvgfinding', [])
             for rec in svg_records:
                 fields = rec['fields']
+                if fields.get('soft_deleted'):
+                    continue
                 old_enc_id = fields.get('encounter')
                 mapped_enc = encounter_map.get(old_enc_id)
                 if not mapped_enc:
+                    stats['errors'].append(f"SVG finding skipped: parent encounter #{old_enc_id} could not be mapped.")
                     continue
 
                 reg_id = fields.get('region')
-                existing_svg = mapped_enc.svg_findings.filter(region_id=reg_id).first()
+                existing_svg = mapped_enc.svg_findings.filter(region_id=reg_id, soft_deleted=False).first()
                 if existing_svg:
                     changed = _update_fields_if_empty(existing_svg, fields, exclude_fields={'svg_finding_id', 'encounter', 'region'})
                     if changed:
@@ -686,14 +747,37 @@ def import_backup_archive(file_or_path, user=None, skip_safety_backup: bool = Fa
                     new_svg.save()
                     stats['svg_findings_merged'] += 1
 
+            # --- E2. SURGERY RECORDS ---
+            for rec in model_data.get('clinical.surgeryrecord', []):
+                fields = rec['fields']
+                if fields.get('soft_deleted'):
+                    continue
+                pt_key = str(fields.get('patient')).strip()
+                target_pt = mr_no_map.get(pt_key) or Patient.objects.filter(mr_no__iexact=pt_key).first()
+                if not target_pt:
+                    continue
+                surg_date = fields.get('surgery_date')
+                proc_name = fields.get('procedure_name', '')
+                existing_s = target_pt.surgeries.filter(surgery_date=surg_date, procedure_name=proc_name, soft_deleted=False).first()
+                if existing_s:
+                    if _update_fields_if_empty(existing_s, fields, exclude_fields={'surgery_id', 'patient'}):
+                        existing_s.save()
+                else:
+                    new_s = SurgeryRecord(patient=target_pt)
+                    _populate_model_fields(new_s, fields, exclude_fields={'surgery_id', 'patient'})
+                    new_s.save()
+
             # --- F. RADIOTHERAPY: EBRT ---
             ebrt_records = model_data.get('radiotherapy.ebrtcourse', [])
             for rec in ebrt_records:
                 old_id = rec['pk']
                 fields = rec['fields']
+                if fields.get('soft_deleted'):
+                    continue
                 pt_key = str(fields.get('patient')).strip()
                 target_pt = mr_no_map.get(pt_key) or Patient.objects.filter(mr_no__iexact=pt_key).first()
                 if not target_pt:
+                    stats['errors'].append(f"EBRTCourse #{old_id} skipped: patient '{pt_key}' could not be resolved.")
                     continue
 
                 seq = fields.get('course_sequence') or 1
@@ -721,30 +805,50 @@ def import_backup_archive(file_or_path, user=None, skip_safety_backup: bool = Fa
                 if not mapped_ebrt:
                     continue
                 site_id = fields.get('ebrt_site')
-                if not mapped_ebrt.sites.filter(ebrt_site_id=site_id).exists():
+                if site_id and not mapped_ebrt.sites.filter(ebrt_site_id=site_id).exists():
                     EBRTCourseSite.objects.create(ebrt_course=mapped_ebrt, ebrt_site_id=site_id)
+
+            # EBRT Interruptions
+            for rec in model_data.get('radiotherapy.ebrtinterruption', []):
+                fields = rec['fields']
+                mapped_ebrt = ebrt_map.get(fields.get('ebrt_course'))
+                if not mapped_ebrt:
+                    continue
+                reason_id = fields.get('interruption_reason')
+                s_date = fields.get('interruption_start_date')
+                if not EBRTInterruption.objects.filter(ebrt_course=mapped_ebrt, interruption_reason_id=reason_id, interruption_start_date=s_date).exists():
+                    new_int = EBRTInterruption(ebrt_course=mapped_ebrt)
+                    _populate_model_fields(new_int, fields, exclude_fields={'ebrt_interruption_id', 'ebrt_course'})
+                    new_int.save()
 
             # --- G. RADIOTHERAPY: BRACHYTHERAPY ---
             brachy_records = model_data.get('radiotherapy.brachycourse', [])
             for rec in brachy_records:
                 old_id = rec['pk']
                 fields = rec['fields']
+                if fields.get('soft_deleted'):
+                    continue
                 pt_key = str(fields.get('patient')).strip()
                 target_pt = mr_no_map.get(pt_key) or Patient.objects.filter(mr_no__iexact=pt_key).first()
                 if not target_pt:
+                    stats['errors'].append(f"BrachyCourse #{old_id} skipped: patient '{pt_key}' could not be resolved.")
                     continue
 
+                mapped_linked_ebrt = ebrt_map.get(fields.get('linked_ebrt_course'))
                 seq = fields.get('course_sequence') or 1
                 existing_brachy = target_pt.brachy_courses.filter(course_sequence=seq, soft_deleted=False).first()
                 if existing_brachy:
                     brachy_map[old_id] = existing_brachy
-                    changed = _update_fields_if_empty(existing_brachy, fields, exclude_fields={'brachy_course_id', 'patient'})
+                    changed = _update_fields_if_empty(existing_brachy, fields, exclude_fields={'brachy_course_id', 'patient', 'linked_ebrt_course'})
+                    if not existing_brachy.linked_ebrt_course and mapped_linked_ebrt:
+                        existing_brachy.linked_ebrt_course = mapped_linked_ebrt
+                        changed = True
                     if changed:
                         existing_brachy.save()
                         stats['brachy_merged'] += 1
                 else:
-                    new_brachy = BrachyCourse(patient=target_pt)
-                    _populate_model_fields(new_brachy, fields, exclude_fields={'brachy_course_id', 'patient'})
+                    new_brachy = BrachyCourse(patient=target_pt, linked_ebrt_course=mapped_linked_ebrt)
+                    _populate_model_fields(new_brachy, fields, exclude_fields={'brachy_course_id', 'patient', 'linked_ebrt_course'})
                     new_brachy.entered_by = user.username if user else 'backup_import'
                     new_brachy.save()
                     brachy_map[old_id] = new_brachy
@@ -758,18 +862,23 @@ def import_backup_archive(file_or_path, user=None, skip_safety_backup: bool = Fa
                 old_course_id = fields.get('brachy_course')
                 mapped_course = brachy_map.get(old_course_id)
                 if not mapped_course:
+                    stats['errors'].append(f"BrachySession #{old_sess_id} skipped: parent BrachyCourse #{old_course_id} not mapped.")
                     continue
 
+                mapped_clin_enc = encounter_map.get(fields.get('clinical_encounter'))
                 sess_num = fields.get('session_number') or 1
                 existing_sess = mapped_course.sessions.filter(session_number=sess_num).first()
                 if existing_sess:
                     brachy_sess_map[old_sess_id] = existing_sess
-                    changed = _update_fields_if_empty(existing_sess, fields, exclude_fields={'brachy_session_id', 'brachy_course'})
+                    changed = _update_fields_if_empty(existing_sess, fields, exclude_fields={'brachy_session_id', 'brachy_course', 'clinical_encounter'})
+                    if not existing_sess.clinical_encounter and mapped_clin_enc:
+                        existing_sess.clinical_encounter = mapped_clin_enc
+                        changed = True
                     if changed:
                         existing_sess.save()
                 else:
-                    new_sess = BrachySession(brachy_course=mapped_course)
-                    _populate_model_fields(new_sess, fields, exclude_fields={'brachy_session_id', 'brachy_course'})
+                    new_sess = BrachySession(brachy_course=mapped_course, clinical_encounter=mapped_clin_enc)
+                    _populate_model_fields(new_sess, fields, exclude_fields={'brachy_session_id', 'brachy_course', 'clinical_encounter'})
                     new_sess.save()
                     brachy_sess_map[old_sess_id] = new_sess
 
@@ -780,11 +889,16 @@ def import_backup_archive(file_or_path, user=None, skip_safety_backup: bool = Fa
                 old_sess_id = fields.get('brachy_session')
                 mapped_sess = brachy_sess_map.get(old_sess_id)
                 if not mapped_sess:
+                    stats['errors'].append(f"BrachyFraction skipped: parent BrachySession #{old_sess_id} not mapped.")
                     continue
 
                 fx_num = fields.get('fraction_number_in_session') or 1
                 existing_fx = mapped_sess.fractions.filter(fraction_number_in_session=fx_num).first()
-                if not existing_fx:
+                if existing_fx:
+                    changed = _update_fields_if_empty(existing_fx, fields, exclude_fields={'brachy_fraction_id', 'brachy_session'})
+                    if changed:
+                        existing_fx.save()
+                else:
                     new_fx = BrachyFraction(brachy_session=mapped_sess)
                     _populate_model_fields(new_fx, fields, exclude_fields={'brachy_fraction_id', 'brachy_session'})
                     new_fx.save()
@@ -1003,53 +1117,223 @@ def import_backup_archive(file_or_path, user=None, skip_safety_backup: bool = Fa
                     new_p.save()
                     stats['investigations_merged'] += 1
 
-            # 3. Imaging
+            # 3. Imaging + MRI Pelvis Detail + Nodal Stations
+            imaging_map = {}
+            claimed_imaging_ids = set()
             imaging_records = model_data.get('investigations.imaginginvestigation', [])
             for rec in imaging_records:
+                old_img_id = rec['pk']
                 fields = rec['fields']
+                if fields.get('soft_deleted'):
+                    continue
                 pt_key = str(fields.get('patient')).strip()
                 target_pt = mr_no_map.get(pt_key) or Patient.objects.filter(mr_no__iexact=pt_key).first()
                 if not target_pt:
+                    stats['errors'].append(f"ImagingInvestigation #{old_img_id} skipped: patient '{pt_key}' not resolved.")
                     continue
 
                 img_type = fields.get('imaging_type')
                 img_date = fields.get('imaging_date')
-                existing_img = ImagingInvestigation.objects.filter(patient=target_pt, imaging_type_id=img_type, imaging_date=img_date).first()
+                img_site = fields.get('imaging_site')
+                img_qs = ImagingInvestigation.objects.filter(
+                    patient=target_pt, imaging_type_id=img_type, imaging_date=img_date, soft_deleted=False
+                ).exclude(imaging_id__in=claimed_imaging_ids).order_by('imaging_id')
+
+                in_entered = str(fields.get('entered_on') or '')[:19]
+                in_imp = (fields.get('impression') or '').strip()
+                in_det = (fields.get('details') or '').strip()
+                existing_img = None
+                candidates = list(img_qs)
+                for cand in candidates:
+                    if in_entered and str(cand.entered_on or '')[:19] == in_entered:
+                        existing_img = cand
+                        break
+                if not existing_img:
+                    for cand in candidates:
+                        if img_site is not None and cand.imaging_site_id != img_site:
+                            continue
+                        c_imp = (cand.impression or '').strip()
+                        c_det = (cand.details or '').strip()
+                        if (c_imp and in_imp and c_imp != in_imp) or (c_det and in_det and c_det != in_det):
+                            continue
+                        existing_img = cand
+                        break
+
                 if existing_img:
-                    changed = _update_fields_if_empty(existing_img, fields, exclude_fields={'imaging_id', 'patient'})
+                    claimed_imaging_ids.add(existing_img.imaging_id)
+                    img_obj = existing_img
+                    changed = _update_fields_if_empty(existing_img, fields, exclude_fields={'imaging_id', 'patient', 'imaging_sites'})
                     if changed:
                         existing_img.save()
                         stats['investigations_merged'] += 1
                 else:
-                    new_img = ImagingInvestigation(patient=target_pt)
-                    _populate_model_fields(new_img, fields, exclude_fields={'imaging_id', 'patient'})
-                    new_img.save()
+                    img_obj = ImagingInvestigation(patient=target_pt)
+                    _populate_model_fields(img_obj, fields, exclude_fields={'imaging_id', 'patient', 'imaging_sites'})
+                    img_obj.save()
+                    claimed_imaging_ids.add(img_obj.imaging_id)
+                    stats['investigations_merged'] += 1
+                if fields.get('imaging_sites'):
+                    for s_pk in fields['imaging_sites']:
+                        if not img_obj.imaging_sites.filter(pk=s_pk).exists():
+                            img_obj.imaging_sites.add(s_pk)
+                imaging_map[old_img_id] = img_obj
+
+            mri_map = {}
+            for rec in model_data.get('investigations.mripelvisdetail', []):
+                old_mri_id = rec['pk']
+                fields = rec['fields']
+                mapped_img = imaging_map.get(fields.get('imaging'))
+                if not mapped_img:
+                    continue
+                existing_mri = getattr(mapped_img, 'pelvis_detail', None)
+                if existing_mri:
+                    mri_map[old_mri_id] = existing_mri
+                    if _update_fields_if_empty(existing_mri, fields, exclude_fields={'mri_detail_id', 'imaging'}):
+                        existing_mri.save()
+                else:
+                    new_mri = MRIPelvisDetail(imaging=mapped_img)
+                    _populate_model_fields(new_mri, fields, exclude_fields={'mri_detail_id', 'imaging'})
+                    new_mri.save()
+                    mri_map[old_mri_id] = new_mri
+
+            for rec in model_data.get('investigations.mrinodalstation', []):
+                fields = rec['fields']
+                mapped_mri = mri_map.get(fields.get('mri_detail'))
+                if not mapped_mri:
+                    continue
+                st_id = fields.get('nodal_station')
+                if st_id and not MRINodalStation.objects.filter(mri_detail=mapped_mri, nodal_station_id=st_id).exists():
+                    new_ns = MRINodalStation(mri_detail=mapped_mri)
+                    _populate_model_fields(new_ns, fields, exclude_fields={'mri_nodal_id', 'mri_detail'})
+                    new_ns.save()
+
+            mol_map = {}
+            for rec in model_data.get('investigations.molecularinvestigation', []):
+                old_mol_id = rec['pk']
+                fields = rec['fields']
+                if fields.get('soft_deleted'):
+                    continue
+                pt_key = str(fields.get('patient')).strip()
+                target_pt = mr_no_map.get(pt_key) or Patient.objects.filter(mr_no__iexact=pt_key).first()
+                if not target_pt:
+                    continue
+                t_date = fields.get('test_date')
+                m_type = fields.get('molecular_type')
+                existing_mol = MolecularInvestigation.objects.filter(patient=target_pt, test_date=t_date, molecular_type_id=m_type, soft_deleted=False).first()
+                if existing_mol:
+                    mol_map[old_mol_id] = existing_mol
+                    if _update_fields_if_empty(existing_mol, fields, exclude_fields={'molecular_id', 'patient'}):
+                        existing_mol.save()
+                        stats['investigations_merged'] += 1
+                else:
+                    new_mol = MolecularInvestigation(patient=target_pt)
+                    _populate_model_fields(new_mol, fields, exclude_fields={'molecular_id', 'patient'})
+                    new_mol.save()
+                    mol_map[old_mol_id] = new_mol
+                    stats['investigations_merged'] += 1
+
+            for rec in model_data.get('investigations.molecularresult', []):
+                fields = rec['fields']
+                mapped_mol = mol_map.get(fields.get('molecular'))
+                if not mapped_mol:
+                    continue
+                mk_id = fields.get('marker')
+                if mk_id and not MolecularResult.objects.filter(molecular=mapped_mol, marker_id=mk_id).exists():
+                    new_res = MolecularResult(molecular=mapped_mol)
+                    _populate_model_fields(new_res, fields, exclude_fields={'result_id', 'molecular'})
+                    new_res.save()
+
+            for rec in model_data.get('investigations.echocardiograminvestigation', []):
+                fields = rec['fields']
+                if fields.get('soft_deleted'):
+                    continue
+                pt_key = str(fields.get('patient')).strip()
+                target_pt = mr_no_map.get(pt_key) or Patient.objects.filter(mr_no__iexact=pt_key).first()
+                if not target_pt:
+                    continue
+                e_date = fields.get('echo_date')
+                existing_echo = EchocardiogramInvestigation.objects.filter(patient=target_pt, echo_date=e_date, soft_deleted=False).first()
+                if existing_echo:
+                    if _update_fields_if_empty(existing_echo, fields, exclude_fields={'echo_id', 'patient'}):
+                        existing_echo.save()
+                        stats['investigations_merged'] += 1
+                else:
+                    new_echo = EchocardiogramInvestigation(patient=target_pt)
+                    _populate_model_fields(new_echo, fields, exclude_fields={'echo_id', 'patient'})
+                    new_echo.save()
                     stats['investigations_merged'] += 1
 
             # --- J. FOLLOW-UP STATUS ---
             followup_records = model_data.get('followup.followupstatus', [])
             for rec in followup_records:
                 fields = rec['fields']
+                if fields.get('soft_deleted'):
+                    continue
                 pt_key = str(fields.get('patient')).strip()
                 target_pt = mr_no_map.get(pt_key) or Patient.objects.filter(mr_no__iexact=pt_key).first()
                 if not target_pt:
+                    stats['errors'].append(f"FollowUpStatus skipped: patient '{pt_key}' could not be resolved.")
                     continue
 
+                old_fu_enc_id = fields.get('encounter')
+                mapped_fu_enc = encounter_map.get(old_fu_enc_id) if old_fu_enc_id else None
+                if old_fu_enc_id and not mapped_fu_enc:
+                    stats['errors'].append(f"FollowUpStatus skipped cross-DB encounter link #{old_fu_enc_id}: encounter not mapped.")
+
                 fu_date = fields.get('follow_up_date')
-                existing_fu = FollowUpStatus.objects.filter(patient=target_pt, follow_up_date=fu_date).first()
+                ct_id = fields.get('contact_type')
+                existing_fu = FollowUpStatus.objects.filter(
+                    patient=target_pt, follow_up_date=fu_date, contact_type_id=ct_id, soft_deleted=False
+                ).first()
                 if existing_fu:
-                    changed = _update_fields_if_empty(existing_fu, fields, exclude_fields={'follow_up_status_id', 'patient'})
+                    fu_obj = existing_fu
+                    changed = _update_fields_if_empty(existing_fu, fields, exclude_fields={'follow_up_status_id', 'patient', 'encounter', 'recurrence_sites'})
+                    if not existing_fu.encounter and mapped_fu_enc:
+                        existing_fu.encounter = mapped_fu_enc
+                        changed = True
                     if changed:
                         existing_fu.save()
                         stats['followups_merged'] += 1
                 else:
-                    new_fu = FollowUpStatus(patient=target_pt)
-                    _populate_model_fields(new_fu, fields, exclude_fields={'follow_up_status_id', 'patient'})
-                    new_fu.entered_by = user.username if user else 'backup_import'
-                    new_fu.save()
+                    fu_obj = FollowUpStatus(patient=target_pt, encounter=mapped_fu_enc)
+                    _populate_model_fields(fu_obj, fields, exclude_fields={'follow_up_status_id', 'patient', 'encounter', 'recurrence_sites'})
+                    fu_obj.entered_by = user.username if user else 'backup_import'
+                    fu_obj.save()
                     stats['followups_merged'] += 1
+                if fields.get('recurrence_sites'):
+                    for rs_pk in fields['recurrence_sites']:
+                        if not fu_obj.recurrence_sites.filter(pk=rs_pk).exists():
+                            fu_obj.recurrence_sites.add(rs_pk)
 
-            stats['success'] = True
+            # --- K. DOCUMENTS & MEDIA METADATA ---
+            claimed_doc_ids = set()
+            for rec in model_data.get('documents.patientdocument', []):
+                old_doc_id = rec['pk']
+                fields = rec['fields']
+                pt_key = str(fields.get('patient')).strip()
+                target_pt = mr_no_map.get(pt_key) or Patient.objects.filter(mr_no__iexact=pt_key).first()
+                if not target_pt:
+                    stats['errors'].append(f"PatientDocument #{old_doc_id} skipped: patient '{pt_key}' not resolved.")
+                    continue
+                file_rel = fields.get('file') or ''
+                title_val = fields.get('title') or ''
+                existing_doc = PatientDocument.objects.filter(
+                    patient=target_pt, file=file_rel, title=title_val
+                ).exclude(document_id__in=claimed_doc_ids).first()
+                if existing_doc:
+                    claimed_doc_ids.add(existing_doc.document_id)
+                    if _update_fields_if_empty(existing_doc, fields, exclude_fields={'document_id', 'patient', 'uploaded_by', 'file'}):
+                        existing_doc.save()
+                        stats['documents_merged'] += 1
+                else:
+                    new_doc = PatientDocument(patient=target_pt)
+                    _populate_model_fields(new_doc, fields, exclude_fields={'document_id', 'patient', 'uploaded_by'})
+                    new_doc.uploaded_by = user if (user and getattr(user, 'pk', None)) else None
+                    new_doc.save()
+                    claimed_doc_ids.add(new_doc.document_id)
+                    stats['documents_merged'] += 1
+
+            stats['success'] = (len(stats['errors']) == 0)
 
     except Exception as e:
         stats['errors'].append(f"Import transaction rolled back due to error: {e}")

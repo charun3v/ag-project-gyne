@@ -15,44 +15,114 @@
 
 <!-- Radiobiology EQD2 Cumulative Dosimetry Banner -->
 <div style="background: #eef6f0; border: 2px solid #2e7d32; padding: 10px 14px; margin-bottom: 16px; border-radius: 4px; box-shadow: 0 1px 4px rgba(0,0,0,0.06);">
-    <div style="font-weight: bold; font-size: 12px; color: #1b5e20; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between;">
-        <span>📐 Cumulative Radiobiological EQD2 Dosimetry (LQ Model: EBRT + Brachytherapy)</span>
+    <div style="font-weight: bold; font-size: 12px; color: #1b5e20; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px;">
+        <span>📐 Radiobiological EQD2 Dosimetry (Separate Courses &amp; Tagged Combined Totals)</span>
         <span style="font-size: 10px; background: #2e7d32; color: #fff; padding: 2px 7px; border-radius: 10px; font-weight: normal;">Linear-Quadratic α/β</span>
     </div>
+
+    {% if ebrt_eqd2_summary %}
+        <div style="margin-bottom: 10px;">
+            <div style="font-size: 11px; font-weight: bold; color: #003366; margin-bottom: 4px;">⚡ EBRT Courses (Separate EQD2)</div>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px;">
+                {% for eb_dos in ebrt_eqd2_summary %}
+                    <div style="background: #fff; border: 1.5px solid #93c5fd; padding: 6px 10px; border-radius: 3px;">
+                        <div style="font-size: 11px; font-weight: bold; color: #003366;">EBRT #{{ eb_dos.course.course_sequence }}
+                            <span style="font-weight: normal; color: #475569;">({% if eb_dos.has_dose %}{{ eb_dos.total_dose_gy }} Gy / {{ eb_dos.total_fractions }}#{% else %}Dose not recorded{% endif %})</span>
+                        </div>
+                        {% if eb_dos.has_dose %}
+                            <div style="font-size: 11px; margin-top: 3px;">
+                                Tumour EQD2₁₀: <strong style="color: #1b5e20;">{{ eb_dos.tumor_eqd2 }} Gy₁₀</strong> &nbsp;|&nbsp;
+                                OAR EQD2₃: <strong style="color: #c2410c;">{{ eb_dos.oar_eqd2 }} Gy₃</strong>
+                            </div>
+                        {% else %}
+                            <div style="font-size: 10.5px; color: #64748b; font-style: italic; margin-top: 2px;">Not recorded</div>
+                        {% endif %}
+                    </div>
+                {% endfor %}
+            </div>
+        </div>
+    {% endif %}
+
     {% if eqd2_summary %}
         {% for eq in eqd2_summary %}
-            {% if eqd2_summary|length > 1 %}
-                <div style="font-size: 11px; font-weight: bold; color: #003366; margin-top: {% if not forloop.first %}10px{% else %}2px{% endif %}; margin-bottom: 5px; display: flex; align-items: center; gap: 6px;">
-                    <span style="background: #e8eef4; padding: 2px 6px; border-radius: 3px; border: 1px solid #b0c4de;">📍 Brachy Course #{{ eq.course.course_sequence }}</span>
-                    <span style="color: #475569; font-weight: normal; font-size: 11px;">({{ eq.course.brachy_dosing.dosing_point|default:'Point A' }} &bull; {{ eq.course.brachy_source.source_name|default:'HDR Ir-192' }})</span>
+            <div style="background: #fff; border: 1.5px solid #bbf7d0; padding: 8px 10px; border-radius: 4px; margin-bottom: {% if not forloop.last %}8px{% else %}2px{% endif %};">
+                <div style="font-size: 11px; font-weight: bold; color: #003366; margin-bottom: 6px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px;">
+                    <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                        <span style="background: #e8eef4; padding: 2px 6px; border-radius: 3px; border: 1px solid #b0c4de;">📍 Brachy Course #{{ eq.course.course_sequence }}</span>
+                        <span style="color: #475569; font-weight: normal; font-size: 11px;">({{ eq.course.brachy_dosing.dosing_point|default:'Not recorded' }} &bull; {{ eq.course.brachy_source.source_name|default:'Not recorded' }})</span>
+                    </div>
+                    {% if eq.is_linked %}
+                        <span style="font-size: 10px; background: #dcfce7; color: #166534; border: 1px solid #86efac; padding: 2px 7px; border-radius: 3px;">
+                            🔗 Tagged with EBRT #{{ eq.linked_ebrt.course_sequence }} ({{ eq.ebrt_dose }} Gy / {{ eq.ebrt_fx }}#)
+                        </span>
+                    {% else %}
+                        <span style="font-size: 10px; background: #fef9c3; color: #854d0e; border: 1px solid #fde047; padding: 2px 7px; border-radius: 3px;">
+                            Standalone Brachy (not tagged to EBRT — no Combined EQD2)
+                        </span>
+                    {% endif %}
                 </div>
-            {% endif %}
-            <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: {% if not forloop.last %}8px{% else %}2px{% endif %};">
-                <div style="background: #fff; border: 1.5px solid #a5d6a7; padding: 8px 6px; text-align: center; border-radius: 3px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
-                    <div style="font-size: 10px; color: #555; font-weight: 500;">Target HRCTV D90 EQD2</div>
-                    <div style="font-size: 16px; font-weight: bold; color: #1b5e20; margin: 2px 0;">{{ eq.tumor_eqd2 }} Gy₁₀</div>
-                    <div style="font-size: 9px; color: #777;">Goal &gt; 85 Gy₁₀</div>
+
+                {% if eq.has_missing_oar %}
+                    <div style="background: #fffbeb; border: 1px solid #f59e0b; color: #92400e; font-size: 10.5px; padding: 4px 8px; border-radius: 3px; margin-bottom: 6px;">
+                        ⚠️ <strong>Incomplete Dosimetry Warning:</strong> {{ eq.oar_warnings|join:" | " }}. Unrecorded organ doses are shown as Not recorded (not zero).
+                    </div>
+                {% endif %}
+
+                <!-- Separate Brachy EQD2 -->
+                <div style="font-size: 10px; font-weight: bold; color: #9a3412; margin-bottom: 3px;">Brachytherapy Only EQD2</div>
+                <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: {% if eq.is_linked %}8px{% else %}2px{% endif %};">
+                    <div style="background: #f8fafc; border: 1px solid #cbd5e1; padding: 5px 6px; text-align: center; border-radius: 3px;">
+                        <div style="font-size: 9.5px; color: #555;">Brachy Target EQD2₁₀</div>
+                        <div style="font-size: 13.5px; font-weight: bold; color: #1b5e20;">{% if eq.brachy_tumor_eqd2 is not None %}{{ eq.brachy_tumor_eqd2 }} Gy₁₀{% else %}Not recorded{% endif %}</div>
+                    </div>
+                    <div style="background: #f8fafc; border: 1px solid #cbd5e1; padding: 5px 6px; text-align: center; border-radius: 3px;">
+                        <div style="font-size: 9.5px; color: #555;">Brachy Bladder 2cc</div>
+                        <div style="font-size: 13.5px; font-weight: bold; color: #c2410c;">{% if eq.brachy_bladder_eqd2 is not None %}{{ eq.brachy_bladder_eqd2 }} Gy₃{% else %}Not recorded{% endif %}</div>
+                        {% if eq.bladder_status == 'partial' %}<div style="font-size: 8.5px; color: #b45309;">⚠️ Partial ({{ eq.missing_bladder_fx }}/{{ eq.fx_count }} fx missing)</div>{% endif %}
+                    </div>
+                    <div style="background: #f8fafc; border: 1px solid #cbd5e1; padding: 5px 6px; text-align: center; border-radius: 3px;">
+                        <div style="font-size: 9.5px; color: #555;">Brachy Rectum 2cc</div>
+                        <div style="font-size: 13.5px; font-weight: bold; color: #c2410c;">{% if eq.brachy_rectum_eqd2 is not None %}{{ eq.brachy_rectum_eqd2 }} Gy₃{% else %}Not recorded{% endif %}</div>
+                        {% if eq.rectum_status == 'partial' %}<div style="font-size: 8.5px; color: #b45309;">⚠️ Partial ({{ eq.missing_rectum_fx }}/{{ eq.fx_count }} fx missing)</div>{% endif %}
+                    </div>
+                    <div style="background: #f8fafc; border: 1px solid #cbd5e1; padding: 5px 6px; text-align: center; border-radius: 3px;">
+                        <div style="font-size: 9.5px; color: #555;">Brachy Sigmoid 2cc</div>
+                        <div style="font-size: 13.5px; font-weight: bold; color: #c2410c;">{% if eq.brachy_sigmoid_eqd2 is not None %}{{ eq.brachy_sigmoid_eqd2 }} Gy₃{% else %}Not recorded{% endif %}</div>
+                        {% if eq.sigmoid_status == 'partial' %}<div style="font-size: 8.5px; color: #b45309;">⚠️ Partial ({{ eq.missing_sigmoid_fx }}/{{ eq.fx_count }} fx missing)</div>{% endif %}
+                    </div>
                 </div>
-                <div style="background: #fff; border: 1.5px solid #ffcc80; padding: 8px 6px; text-align: center; border-radius: 3px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
-                    <div style="font-size: 10px; color: #555; font-weight: 500;">Bladder D2cc EQD2</div>
-                    <div style="font-size: 16px; font-weight: bold; color: #e65100; margin: 2px 0;">{{ eq.bladder_eqd2 }} Gy₃</div>
-                    <div style="font-size: 9px; color: #777;">Constraint &lt; 90 Gy₃</div>
-                </div>
-                <div style="background: #fff; border: 1.5px solid #ffcc80; padding: 8px 6px; text-align: center; border-radius: 3px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
-                    <div style="font-size: 10px; color: #555; font-weight: 500;">Rectum D2cc EQD2</div>
-                    <div style="font-size: 16px; font-weight: bold; color: #e65100; margin: 2px 0;">{{ eq.rectum_eqd2 }} Gy₃</div>
-                    <div style="font-size: 9px; color: #777;">Constraint &lt; 75 Gy₃</div>
-                </div>
-                <div style="background: #fff; border: 1.5px solid #ffcc80; padding: 8px 6px; text-align: center; border-radius: 3px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
-                    <div style="font-size: 10px; color: #555; font-weight: 500;">Sigmoid (Sig) D2cc EQD2</div>
-                    <div style="font-size: 16px; font-weight: bold; color: #e65100; margin: 2px 0;">{{ eq.sigmoid_eqd2 }} Gy₃</div>
-                    <div style="font-size: 9px; color: #777;">Constraint &lt; 75 Gy₃</div>
-                </div>
+
+                {% if eq.is_linked %}
+                    <!-- Combined Total EQD2 (Tagged EBRT + Brachy) -->
+                    <div style="font-size: 10px; font-weight: bold; color: #166534; margin-bottom: 3px;">Combined Total EQD2 (EBRT #{{ eq.linked_ebrt.course_sequence }} + Brachy #{{ eq.course.course_sequence }})</div>
+                    <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;">
+                        <div style="background: #f0fdf4; border: 1.5px solid #86efac; padding: 6px; text-align: center; border-radius: 3px;">
+                            <div style="font-size: 9.5px; color: #166534; font-weight: bold;">Combined Target EQD2₁₀</div>
+                            <div style="font-size: 15px; font-weight: bold; color: #14532d;">{% if eq.combined_tumor_eqd2 is not None %}{{ eq.combined_tumor_eqd2 }} Gy₁₀{% else %}Pending Brachy{% endif %}</div>
+                            <div style="font-size: 8.5px; color: #555;">EBRT {{ eq.ebrt_tumor_eqd2 }} + BT {% if eq.brachy_tumor_eqd2 is not None %}{{ eq.brachy_tumor_eqd2 }}{% else %}—{% endif %} | Goal &gt; 85</div>
+                        </div>
+                        <div style="background: #fffdf5; border: 1.5px solid #ffcc80; padding: 6px; text-align: center; border-radius: 3px;">
+                            <div style="font-size: 9.5px; color: #9a3412; font-weight: bold;">Combined Bladder 2cc</div>
+                            <div style="font-size: 15px; font-weight: bold; color: #c2410c;">{% if eq.combined_bladder_eqd2 is not None %}{{ eq.combined_bladder_eqd2 }} Gy₃{% else %}Not recorded{% endif %}</div>
+                            <div style="font-size: 8.5px; color: #555;">Constraint &lt; 90 Gy₃{% if eq.bladder_status == 'partial' %} (⚠️ Partial){% endif %}</div>
+                        </div>
+                        <div style="background: #fffdf5; border: 1.5px solid #ffcc80; padding: 6px; text-align: center; border-radius: 3px;">
+                            <div style="font-size: 9.5px; color: #9a3412; font-weight: bold;">Combined Rectum 2cc</div>
+                            <div style="font-size: 15px; font-weight: bold; color: #c2410c;">{% if eq.combined_rectum_eqd2 is not None %}{{ eq.combined_rectum_eqd2 }} Gy₃{% else %}Not recorded{% endif %}</div>
+                            <div style="font-size: 8.5px; color: #555;">Constraint &lt; 75 Gy₃{% if eq.rectum_status == 'partial' %} (⚠️ Partial){% endif %}</div>
+                        </div>
+                        <div style="background: #fffdf5; border: 1.5px solid #ffcc80; padding: 6px; text-align: center; border-radius: 3px;">
+                            <div style="font-size: 9.5px; color: #9a3412; font-weight: bold;">Combined Sigmoid 2cc</div>
+                            <div style="font-size: 15px; font-weight: bold; color: #c2410c;">{% if eq.combined_sigmoid_eqd2 is not None %}{{ eq.combined_sigmoid_eqd2 }} Gy₃{% else %}Not recorded{% endif %}</div>
+                            <div style="font-size: 8.5px; color: #555;">Constraint &lt; 75 Gy₃{% if eq.sigmoid_status == 'partial' %} (⚠️ Partial){% endif %}</div>
+                        </div>
+                    </div>
+                {% endif %}
             </div>
         {% endfor %}
-    {% else %}
+    {% elif not ebrt_eqd2_summary %}
         <div style="font-size: 11px; color: #666; font-style: italic; padding: 6px 0;">
-            Log EBRT doses and Brachy fractions to compute cumulative Linear-Quadratic EQD2 values.
+            Log EBRT doses and/or Brachy fractions to compute Linear-Quadratic EQD2 values.
         </div>
     {% endif %}
 </div>
@@ -82,6 +152,7 @@
                     <th>Total Dose (Gy)</th>
                     <th>Fractions</th>
                     <th>Dose / Fx</th>
+                    <th>EBRT EQD2</th>
                     <th>Dates (Start - End)</th>
                     <th>Status</th>
                     <th>Interruption</th>
@@ -92,20 +163,27 @@
                 {% for eb in ebrt_courses %}
                     <tr>
                         <td><strong style="color: #003366;">#{{ eb.course_sequence }}</strong></td>
-                        <td><strong>{{ eb.ebrt_technique.technique_name|default:'3DCRT' }}</strong></td>
-                        <td>{{ eb.ebrt_intent.intent_name|default:'Radical' }}</td>
+                        <td><strong>{{ eb.ebrt_technique.technique_name|default:'Not recorded' }}</strong></td>
+                        <td>{{ eb.ebrt_intent.intent_name|default:'Not recorded' }}</td>
                         <td>
                             {% for s in eb.sites.all %}
                                 <span style="background: #e8eef4; padding: 1px 5px; border-radius: 2px; margin-right: 2px; font-size: 11px;">
                                     {{ s.ebrt_site.site_name }}
                                 </span>
                             {% empty %}
-                                Whole Pelvis
+                                Not recorded
                             {% endfor %}
                         </td>
                         <td><strong style="color: #003366;">{{ eb.total_dose_gy|default:'-' }} Gy</strong></td>
                         <td>{{ eb.total_fractions|default:'-' }} #</td>
                         <td>{{ eb.dose_per_fraction_gy|default:'-' }} Gy</td>
+                        <td style="font-size: 10.5px;">
+                            {% if eb.summary_tumor_eqd2 is not None %}
+                                <strong style="color: #1b5e20;">{{ eb.summary_tumor_eqd2 }} Gy₁₀</strong> / <span style="color: #c2410c;">{{ eb.summary_oar_eqd2 }} Gy₃</span>
+                            {% else %}
+                                <span style="color: #64748b;">Not recorded</span>
+                            {% endif %}
+                        </td>
                         <td>{{ eb.ebrt_start_date|date:'d-M-Y'|default:'-' }} to {{ eb.ebrt_end_date|date:'d-M-Y'|default:'-' }}</td>
                         <td>
                             <span style="font-weight: bold; color: {% if eb.treatment_status == 'COMPLETED' or eb.treatment_completed %}#2e7d32{% elif eb.treatment_status == 'DISCONTINUED' %}#b71c1c{% elif eb.treatment_status == 'ON_HOLD' %}#b45309{% else %}#003366{% endif %};">
@@ -138,7 +216,7 @@
                     </tr>
                 {% empty %}
                     <tr>
-                        <td colspan="11" style="text-align: center; padding: 16px; color: #666; font-style: italic; background: #fafafa;">
+                        <td colspan="12" style="text-align: center; padding: 16px; color: #666; font-style: italic; background: #fafafa;">
                             No EBRT courses logged for this patient. Click "➕ Add EBRT Course" above.
                         </td>
                     </tr>
@@ -181,11 +259,14 @@
                 {% for br in brachy_courses %}
                     <tr>
                         <td><strong style="color: #003366;">#{{ br.course_sequence }}</strong></td>
-                        <td><strong>{% if br.brachy_dosing %}{{ br.brachy_dosing.dosing_point }}{% elif br.sessions.first and br.sessions.first.brachy_dosing %}{{ br.sessions.first.brachy_dosing.dosing_point }}{% else %}Point A{% endif %}</strong></td>
-                        <td>{% if br.brachy_source %}{{ br.brachy_source.source_name }}{% elif br.sessions.first and br.sessions.first.brachy_source %}{{ br.sessions.first.brachy_source.source_name }}{% else %}HDR Ir-192{% endif %}</td>
+                        <td><strong>{% if br.brachy_dosing %}{{ br.brachy_dosing.dosing_point }}{% elif br.sessions.first and br.sessions.first.brachy_dosing %}{{ br.sessions.first.brachy_dosing.dosing_point }}{% else %}Not recorded{% endif %}</strong></td>
+                        <td>{% if br.brachy_source %}{{ br.brachy_source.source_name }}{% elif br.sessions.first and br.sessions.first.brachy_source %}{{ br.sessions.first.brachy_source.source_name }}{% else %}Not recorded{% endif %}</td>
                         <td>{% if br.prescription_dose_gy %}{{ br.prescription_dose_gy }} Gy{% elif br.summary_total_dose %}{{ br.summary_total_dose }} Gy{% else %}-{% endif %}</td>
                         <td>
-                            <strong>{{ br.total_fractions_delivered }}</strong> / {{ br.total_fractions_planned }} #
+                            <strong>{{ br.summary_fx_delivered|default:br.total_fractions_delivered }}</strong> / {{ br.total_fractions_planned }} #
+                            {% if br.has_extra_fractions %}
+                                <div style="font-size: 9.5px; color: #b71c1c; font-weight: bold;">⚠️ Exceeds planned</div>
+                            {% endif %}
                         </td>
                         <td>{{ br.brachy_start_date|date:'d-M-Y'|default:'-' }} to {{ br.brachy_end_date|date:'d-M-Y'|default:'-' }}</td>
                         <td>
@@ -252,31 +333,43 @@
                                 <!-- Target Physical & EQD2 -->
                                 <div style="background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 4px; padding: 6px 10px; text-align: center;">
                                     <div style="font-size: 10px; color: #166534; font-weight: bold; text-transform: uppercase;">Total Delivered Dose</div>
-                                    <div style="font-size: 15px; font-weight: bold; color: #14532d;">{{ br.summary_total_dose|default:'0.0' }} Gy</div>
+                                    <div style="font-size: 15px; font-weight: bold; color: #14532d;">{% if br.summary_total_dose is not None %}{{ br.summary_total_dose }} Gy{% else %}Not recorded{% endif %}</div>
                                     <div style="font-size: 9.5px; color: #15803d; margin-top: 2px;">{{ br.summary_fx_count }} Fraction{{ br.summary_fx_count|pluralize }}</div>
                                 </div>
                                 <div style="background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 4px; padding: 6px 10px; text-align: center;">
                                     <div style="font-size: 10px; color: #166534; font-weight: bold; text-transform: uppercase;">HR-CTV D90 Total</div>
-                                    <div style="font-size: 15px; font-weight: bold; color: #14532d;">{{ br.summary_total_hrctv_d90|default:'0.0' }} Gy</div>
-                                    <div style="font-size: 9.5px; color: #166534; margin-top: 2px;">Cumul EQD2: <strong>{{ br.summary_tumor_eqd2 }} Gy₁₀</strong></div>
+                                    <div style="font-size: 15px; font-weight: bold; color: #14532d;">{% if br.summary_total_hrctv_d90 is not None %}{{ br.summary_total_hrctv_d90 }} Gy{% else %}Not recorded{% endif %}</div>
+                                    <div style="font-size: 9.5px; color: #166534; margin-top: 2px;">
+                                        Brachy EQD2: <strong>{% if br.summary_brachy_tumor_eqd2 is not None %}{{ br.summary_brachy_tumor_eqd2 }} Gy₁₀{% else %}Not recorded{% endif %}</strong>
+                                        {% if br.summary_dosimetry.is_linked %}<br>Combined: <strong>{% if br.summary_tumor_eqd2 is not None %}{{ br.summary_tumor_eqd2 }} Gy₁₀{% else %}Pending{% endif %}</strong>{% endif %}
+                                    </div>
                                 </div>
                                 <!-- Rectum -->
                                 <div style="background: #fffdf5; border: 1.5px solid #fde68a; border-radius: 4px; padding: 6px 10px; text-align: center;">
                                     <div style="font-size: 10px; color: #92400e; font-weight: bold; text-transform: uppercase;">Rectum D2cc Total</div>
-                                    <div style="font-size: 15px; font-weight: bold; color: #78350f;">{{ br.summary_total_rectum|default:'0.0' }} Gy</div>
-                                    <div style="font-size: 9.5px; color: #b45309; margin-top: 2px;">Cumul EQD2: <strong>{{ br.summary_rectum_eqd2 }} Gy₃</strong></div>
+                                    <div style="font-size: 15px; font-weight: bold; color: #78350f;">{% if br.summary_total_rectum is not None %}{{ br.summary_total_rectum }} Gy{% else %}Not recorded{% endif %}</div>
+                                    <div style="font-size: 9.5px; color: #b45309; margin-top: 2px;">
+                                        Brachy EQD2: <strong>{% if br.summary_brachy_rectum_eqd2 is not None %}{{ br.summary_brachy_rectum_eqd2 }} Gy₃{% else %}Not recorded{% endif %}</strong>
+                                        {% if br.summary_dosimetry.is_linked %}<br>Combined: <strong>{% if br.summary_rectum_eqd2 is not None %}{{ br.summary_rectum_eqd2 }} Gy₃{% else %}Not recorded{% endif %}</strong>{% endif %}
+                                    </div>
                                 </div>
                                 <!-- Bladder -->
                                 <div style="background: #fffdf5; border: 1.5px solid #fde68a; border-radius: 4px; padding: 6px 10px; text-align: center;">
                                     <div style="font-size: 10px; color: #92400e; font-weight: bold; text-transform: uppercase;">Bladder D2cc Total</div>
-                                    <div style="font-size: 15px; font-weight: bold; color: #78350f;">{{ br.summary_total_bladder|default:'0.0' }} Gy</div>
-                                    <div style="font-size: 9.5px; color: #b45309; margin-top: 2px;">Cumul EQD2: <strong>{{ br.summary_bladder_eqd2 }} Gy₃</strong></div>
+                                    <div style="font-size: 15px; font-weight: bold; color: #78350f;">{% if br.summary_total_bladder is not None %}{{ br.summary_total_bladder }} Gy{% else %}Not recorded{% endif %}</div>
+                                    <div style="font-size: 9.5px; color: #b45309; margin-top: 2px;">
+                                        Brachy EQD2: <strong>{% if br.summary_brachy_bladder_eqd2 is not None %}{{ br.summary_brachy_bladder_eqd2 }} Gy₃{% else %}Not recorded{% endif %}</strong>
+                                        {% if br.summary_dosimetry.is_linked %}<br>Combined: <strong>{% if br.summary_bladder_eqd2 is not None %}{{ br.summary_bladder_eqd2 }} Gy₃{% else %}Not recorded{% endif %}</strong>{% endif %}
+                                    </div>
                                 </div>
                                 <!-- Sigmoid -->
                                 <div style="background: #fffdf5; border: 1.5px solid #fde68a; border-radius: 4px; padding: 6px 10px; text-align: center;">
                                     <div style="font-size: 10px; color: #92400e; font-weight: bold; text-transform: uppercase;">Sigmoid (Sig) D2cc Total</div>
-                                    <div style="font-size: 15px; font-weight: bold; color: #78350f;">{{ br.summary_total_sigmoid|default:'0.0' }} Gy</div>
-                                    <div style="font-size: 9.5px; color: #b45309; margin-top: 2px;">Cumul EQD2: <strong>{{ br.summary_sigmoid_eqd2 }} Gy₃</strong></div>
+                                    <div style="font-size: 15px; font-weight: bold; color: #78350f;">{% if br.summary_total_sigmoid is not None %}{{ br.summary_total_sigmoid }} Gy{% else %}Not recorded{% endif %}</div>
+                                    <div style="font-size: 9.5px; color: #b45309; margin-top: 2px;">
+                                        Brachy EQD2: <strong>{% if br.summary_brachy_sigmoid_eqd2 is not None %}{{ br.summary_brachy_sigmoid_eqd2 }} Gy₃{% else %}Not recorded{% endif %}</strong>
+                                        {% if br.summary_dosimetry.is_linked %}<br>Combined: <strong>{% if br.summary_sigmoid_eqd2 is not None %}{{ br.summary_sigmoid_eqd2 }} Gy₃{% else %}Not recorded{% endif %}</strong>{% endif %}
+                                    </div>
                                 </div>
                             </div>
 
@@ -290,8 +383,8 @@
                                                 <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
                                                     <strong style="color: #003366; font-size: 12px;">Application #{{ sess.session_number }}</strong>
                                                     <span style="color: #334155;">(Date: <strong>{{ sess.session_date|date:'d-M-Y' }}</strong>)</span>
-                                                    <span>Applicator: <strong>{{ sess.applicator.name|default:'Tandem and Ovoids' }}</strong></span>
-                                                    <span style="color: #64748b;">Guidance: {{ sess.image_guidance.guidance_name|default:'CT-based' }}</span>
+                                                    <span>Applicator: <strong>{{ sess.applicator.name|default:'Not recorded' }}</strong></span>
+                                                    <span style="color: #64748b;">Guidance: {{ sess.image_guidance.guidance_name|default:'Not recorded' }}</span>
                                                     {% if sess.brachy_dosing %}
                                                         <span style="color: #003366;">Dosing: <strong>{{ sess.brachy_dosing.dosing_point }}</strong></span>
                                                     {% elif br.brachy_dosing %}

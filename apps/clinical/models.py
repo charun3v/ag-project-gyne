@@ -151,10 +151,10 @@ class Encounter(models.Model):
     examination_findings = models.TextField(blank=True, null=True, db_column='Examination_Findings')
     prev_tx_history = models.CharField(max_length=255, blank=True, null=True, db_column='Prev_Tx_History')
     
-    # Clinical Pelvic Examination Findings
-    parametrial_invasion = models.BooleanField(default=False, db_column='Parametrial_Invasion')
-    para_left = models.BooleanField(default=False, db_column='Para_Left')
-    para_right = models.BooleanField(default=False, db_column='Para_Right')
+    # Clinical Pelvic Examination Findings (tri-state: True=Yes, False=No, None=Not Recorded)
+    parametrial_invasion = models.BooleanField(null=True, blank=True, default=None, db_column='Parametrial_Invasion')
+    para_left = models.BooleanField(null=True, blank=True, default=None, db_column='Para_Left')
+    para_right = models.BooleanField(null=True, blank=True, default=None, db_column='Para_Right')
     para_extent_left_cm = models.FloatField(null=True, blank=True, db_column='Para_Extent_Left_cm')
     para_extent_right_cm = models.FloatField(null=True, blank=True, db_column='Para_Extent_Right_cm')
     
@@ -164,8 +164,8 @@ class Encounter(models.Model):
         ('Lower 2/3', 'Lower 2/3'),
     ]
 
-    rectal_invasion = models.BooleanField(default=False, db_column='Rectal_Invasion')
-    vaginal_invasion = models.BooleanField(default=False, db_column='Vaginal_Invasion')
+    rectal_invasion = models.BooleanField(null=True, blank=True, default=None, db_column='Rectal_Invasion')
+    vaginal_invasion = models.BooleanField(null=True, blank=True, default=None, db_column='Vaginal_Invasion')
     vaginal_extent = models.CharField(
         max_length=50,
         blank=True,
@@ -179,7 +179,7 @@ class Encounter(models.Model):
         db_column='Vaginal_Distal_Introitus_cm',
         verbose_name="Distance of distal end of tumour to introitus (cm)",
     )
-    bladder_invasion = models.BooleanField(default=False, db_column='Bladder_Invasion')
+    bladder_invasion = models.BooleanField(null=True, blank=True, default=None, db_column='Bladder_Invasion')
     
     tumour_size_cm = models.FloatField(null=True, blank=True, db_column='Tumour_Size_cm')
     tumour_size_2_cm = models.FloatField(null=True, blank=True, db_column='Tumour_Size_2_cm')
@@ -278,31 +278,31 @@ class ClinicalHistory(models.Model):
     live_births = models.PositiveSmallIntegerField(null=True, blank=True, db_column='Live_Births', verbose_name="L (Live)")
     abortions = models.PositiveSmallIntegerField(null=True, blank=True, db_column='Abortions', verbose_name="A (Abortions)")
     
-    # Comorbidities
-    hypertension = models.BooleanField(default=False, db_column='Hypertension')
-    hypothyroidism = models.BooleanField(default=False, db_column='Hypothyroidism')
-    seizures = models.BooleanField(default=False, db_column='Seizures')
-    diabetic = models.BooleanField(default=False, db_column='Diabetic')
-    comorbidity_others = models.BooleanField(default=False, db_column='Comorbidity_Others')
+    # Comorbidities (tri-state: True=Yes, False=No, None=Not Recorded)
+    hypertension = models.BooleanField(null=True, blank=True, default=None, db_column='Hypertension')
+    hypothyroidism = models.BooleanField(null=True, blank=True, default=None, db_column='Hypothyroidism')
+    seizures = models.BooleanField(null=True, blank=True, default=None, db_column='Seizures')
+    diabetic = models.BooleanField(null=True, blank=True, default=None, db_column='Diabetic')
+    comorbidity_others = models.BooleanField(null=True, blank=True, default=None, db_column='Comorbidity_Others')
     comorbidity_notes = models.TextField(blank=True, null=True, db_column='Comorbidity_Notes')
     
-    # Habits
-    smoking = models.BooleanField(default=False, db_column='Smoking')
-    alcohol = models.BooleanField(default=False, db_column='Alcohol')
-    tobacco_chewing = models.BooleanField(default=False, db_column='Tobacco_Chewing')
-    habits_others = models.BooleanField(default=False, db_column='Habits_Others')
+    # Habits (tri-state)
+    smoking = models.BooleanField(null=True, blank=True, default=None, db_column='Smoking')
+    alcohol = models.BooleanField(null=True, blank=True, default=None, db_column='Alcohol')
+    tobacco_chewing = models.BooleanField(null=True, blank=True, default=None, db_column='Tobacco_Chewing')
+    habits_others = models.BooleanField(null=True, blank=True, default=None, db_column='Habits_Others')
     habits_notes = models.TextField(blank=True, null=True, db_column='Habits_Notes')
     
-    # Presenting Symptoms
-    bleeding_pv = models.BooleanField(default=False, db_column='Bleeding_PV', verbose_name="Bleeding P/V")
-    water_discharge_pv = models.BooleanField(default=False, db_column='Water_Discharge_PV', verbose_name="Watery Discharge P/V")
-    dyspareunia = models.BooleanField(default=False, db_column='Dyspareunia')
-    loin_pain = models.BooleanField(default=False, db_column='Loin_Pain')
+    # Presenting Symptoms (tri-state)
+    bleeding_pv = models.BooleanField(null=True, blank=True, default=None, db_column='Bleeding_PV', verbose_name="Bleeding P/V")
+    water_discharge_pv = models.BooleanField(null=True, blank=True, default=None, db_column='Water_Discharge_PV', verbose_name="Watery Discharge P/V")
+    dyspareunia = models.BooleanField(null=True, blank=True, default=None, db_column='Dyspareunia')
+    loin_pain = models.BooleanField(null=True, blank=True, default=None, db_column='Loin_Pain')
     
-    # Prior Treatments
-    prior_radiation = models.BooleanField(default=False, db_column='Prior_Radiation')
+    # Prior Treatments (tri-state)
+    prior_radiation = models.BooleanField(null=True, blank=True, default=None, db_column='Prior_Radiation')
     prior_radiation_details = models.TextField(blank=True, null=True, db_column='Prior_Radiation_Details')
-    previous_surgery = models.BooleanField(default=False, db_column='Previous_Surgery')
+    previous_surgery = models.BooleanField(null=True, blank=True, default=None, db_column='Previous_Surgery')
     previous_surgery_details = models.TextField(blank=True, null=True, db_column='Previous_Surgery_Details')
 
     # Audit & approval
@@ -373,3 +373,68 @@ class Diagnosis(models.Model):
         site_str = self.primary_site.site if self.primary_site else "Unknown Site"
         stage_str = f" Stage {self.stage_text}" if self.stage_text else ""
         return f"{self.patient.pt_name} - {site_str}{stage_str}"
+
+
+class SurgeryRecord(models.Model):
+    """Structured definitive oncology surgery and surgical pathology parameters."""
+    SURGICAL_INTENT_CHOICES = [
+        ('Primary', 'Primary Definitive Surgery'),
+        ('Post-NACT', 'Interval / Post-NACT Surgery'),
+        ('Completion', 'Completion Surgery'),
+        ('Salvage', 'Salvage Surgery'),
+        ('Palliative', 'Palliative Surgery'),
+    ]
+    MARGIN_STATUS_CHOICES = [
+        ('Negative (R0)', 'Negative (R0)'),
+        ('Microscopically Positive (R1)', 'Microscopically Positive (R1)'),
+        ('Macroscopically Positive (R2)', 'Macroscopically Positive (R2)'),
+        ('Close (<5mm)', 'Close (<5mm)'),
+        ('Not Recorded', 'Not Recorded'),
+    ]
+    MYOMETRIAL_INVASION_CHOICES = [
+        ('None', 'None (Confined to Endometrium / In Situ)'),
+        ('< 50% (Inner Half)', '< 50% (Inner Half)'),
+        ('>= 50% (Outer Half)', '>= 50% (Outer Half)'),
+        ('Serosal / Adnexal', 'Serosal / Adnexal Involvement'),
+        ('Not Applicable', 'Not Applicable'),
+        ('Not Recorded', 'Not Recorded'),
+    ]
+    NODAL_STATUS_CHOICES = [
+        ('Negative (N0)', 'Negative (N0)'),
+        ('Pelvic Positive', 'Pelvic Nodes Positive'),
+        ('Para-aortic Positive', 'Para-aortic Nodes Positive'),
+        ('Pelvic + PA Positive', 'Pelvic & Para-aortic Positive'),
+        ('Not Dissected', 'Not Dissected (Nx)'),
+        ('Not Recorded', 'Not Recorded'),
+    ]
+
+    surgery_id = models.BigAutoField(primary_key=True, db_column='SurgeryID')
+    patient = models.ForeignKey(Patient, on_delete=models.CASCADE, related_name='surgeries', db_column='MR_No')
+    surgery_date = models.DateField(null=True, blank=True, db_column='Surgery_Date')
+    procedure_name = models.CharField(max_length=200, db_column='Procedure_Name')
+    surgical_intent = models.CharField(max_length=50, blank=True, null=True, choices=SURGICAL_INTENT_CHOICES, db_column='Surgical_Intent')
+
+    # Structured Surgical Pathology
+    lvsi = models.BooleanField(null=True, blank=True, default=None, db_column='LVSI', verbose_name="Lymphovascular Space Invasion (LVSI)")
+    margin_status = models.CharField(max_length=60, blank=True, null=True, choices=MARGIN_STATUS_CHOICES, db_column='Margin_Status')
+    myometrial_invasion = models.CharField(max_length=60, blank=True, null=True, choices=MYOMETRIAL_INVASION_CHOICES, db_column='Myometrial_Invasion')
+    nodes_examined = models.IntegerField(null=True, blank=True, db_column='Nodes_Examined')
+    nodes_positive = models.IntegerField(null=True, blank=True, db_column='Nodes_Positive')
+    nodal_status = models.CharField(max_length=60, blank=True, null=True, choices=NODAL_STATUS_CHOICES, db_column='Nodal_Status')
+    parametrial_involvement_path = models.BooleanField(null=True, blank=True, default=None, db_column='Parametrial_Path_Invasion')
+    pathology_notes = models.TextField(blank=True, null=True, db_column='Pathology_Notes')
+
+    # Audit fields
+    entered_by = models.CharField(max_length=100, blank=True, null=True, db_column='EnteredBy')
+    entered_on = models.DateTimeField(default=timezone.now, db_column='EnteredOn')
+    last_modified_by = models.CharField(max_length=100, blank=True, null=True, db_column='LastModifiedBy')
+    last_modified_on = models.DateTimeField(auto_now=True, db_column='LastModifiedOn')
+    soft_deleted = models.BooleanField(default=False, db_column='Soft_Deleted')
+
+    class Meta:
+        db_table = 'tblSurgeryRecord'
+        ordering = ['-surgery_date', '-surgery_id']
+
+    def __str__(self):
+        return f"{self.procedure_name} ({self.surgery_date or 'No date'}) - {self.patient.pt_name}"
+

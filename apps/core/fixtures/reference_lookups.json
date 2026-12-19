@@ -8621,10 +8621,10 @@
     "pk": 59,
     "fields": {
       "region_code": "Cx_Ax_Post_Lt",
-      "display_label": "Cervix Axial - Post - Rt",
+      "display_label": "Cervix Axial - Post - Lt",
       "view_name": "Axial",
       "organ": "Cervix",
-      "position": "Left",
+      "position": "Posterior Left",
       "anatomical_group": "Cervix",
       "default_color": "#ff5555",
       "display_order": 58,
@@ -8733,6 +8733,21 @@
       "anatomical_group": null,
       "default_color": null,
       "display_order": 1,
+      "is_active": true
+    }
+  },
+  {
+    "model": "clinical.svgregion",
+    "pk": 67,
+    "fields": {
+      "region_code": "Cx_Ax_Post_Rt",
+      "display_label": "Cervix Axial - Post - Rt",
+      "view_name": "Axial",
+      "organ": "Cervix",
+      "position": "Right",
+      "anatomical_group": "Cervix",
+      "default_color": null,
+      "display_order": 58,
       "is_active": true
     }
   },

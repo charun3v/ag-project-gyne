@@ -129,4 +129,6 @@ def run_tests():
     print("====================================================")
 
 if __name__ == '__main__':
-    run_tests()
+    from core.isolated_test_env import isolated_test_database
+    with isolated_test_database():
+        run_tests()

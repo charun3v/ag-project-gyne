@@ -153,11 +153,16 @@
                     </a>
                 </div>
 
-                <!-- 5. Diagnosis Tile (After Investigations) -->
-                <a href="{% url 'diagnosis_detail' pt.mr_no %}" class="dash-tile {{ pt.diagnosis_tile_class }}" title="{% if pt.all_diag_desc %}{{ pt.all_diag_desc }}{% else %}Cancer Diagnosis & Staging{% endif %}">
-                    <span class="tile-title">Diagnosis</span>
-                    <span class="tile-status">{{ pt.diagnosis_status_text }}</span>
-                </a>
+                <!-- 5. Diagnosis & Surgery Tile (After Investigations) -->
+                <div style="display: flex; gap: 2px; height: 100%;">
+                    <a href="{% url 'diagnosis_detail' pt.mr_no %}" class="dash-tile {{ pt.diagnosis_tile_class }}" title="{% if pt.all_diag_desc %}{{ pt.all_diag_desc }}{% else %}Cancer Diagnosis & Staging{% endif %}" style="flex: 1;">
+                        <span class="tile-title">Diagnosis</span>
+                        <span class="tile-status">{{ pt.diagnosis_status_text }}</span>
+                    </a>
+                    <a href="{% url 'surgery_detail' pt.mr_no %}" class="dash-tile" title="Definitive Surgery & Pathology (LVSI, Margins, Myometrial Invasion)" style="width: 20px; padding: 2px 0; font-size: 10px; justify-content: center; text-decoration: none; background: #f8fafc; border-color: #94a3b8; color: #334155;">
+                        <span title="Surgery & Pathology">🔪</span>
+                    </a>
+                </div>
 
                 <!-- 6. NACT Tile -->
                 <div style="display: flex; gap: 2px; height: 100%;">

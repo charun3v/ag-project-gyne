@@ -282,9 +282,9 @@ class ClinicalAndPdfUpdatesTests(TestCase):
         self.assertNotIn("Vag Cor Upper 1/3", text)
         self.assertNotIn("Mapped IBS Zones", text)
         self.assertNotIn("IBS SVG Zones", text)
-        # EBRT compact + no Sim date + Conc Chemo NO + full dd-mmm-yyyy dates
+        # EBRT compact + no Sim date + Conc Chemo NO + full dd-mmm-yyyy dates + no invented defaults
         self.assertNotIn("Sim:", text)
-        self.assertIn("Radical, 3DCRT/IMRT: 45 Gy / 25 # from 10-Nov-2026 to 10-Dec-2026", text)
+        self.assertIn("Not recorded, Not recorded: 45 Gy / 25 # from 10-Nov-2026 to 10-Dec-2026", text)
         self.assertIn("Conc Chemo: NO", text)
         self.assertIn("(13-Dec-2026 to 16-Dec-2026)", text)
 

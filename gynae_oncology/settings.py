@@ -166,10 +166,13 @@ MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 PRIVATE_MEDIA_ROOT = BASE_DIR / 'media' / 'private'
 
-# Authentication URLs
+# Authentication & Session Security Policy
 LOGIN_URL = 'login'
 LOGIN_REDIRECT_URL = 'dashboard'
 LOGOUT_REDIRECT_URL = 'login'
+SESSION_COOKIE_AGE = 600               # 10-minute timeout for shared ward terminals
+SESSION_SAVE_EVERY_REQUEST = True      # Sliding idle window while actively working
+SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 

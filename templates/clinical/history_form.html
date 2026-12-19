@@ -76,27 +76,47 @@
                 <!-- Comorbidities -->
                 <fieldset style="border: 1px solid #c0c0c0; padding: 10px; background: #fafafa;">
                     <legend style="font-weight: bold; color: #003366; padding: 0 5px; font-size: 11px;">1. Systemic Comorbidities</legend>
-                    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 8px;">
-                        <label style="font-size: 11px; display: flex; align-items: center; gap: 4px;">
-                            <input type="checkbox" name="hypertension" value="1" {% if history and history.hypertension %}checked{% endif %}>
-                            Hypertension (HTN)
-                        </label>
-                        <label style="font-size: 11px; display: flex; align-items: center; gap: 4px;">
-                            <input type="checkbox" name="diabetic" value="1" {% if history and history.diabetic %}checked{% endif %}>
-                            Diabetes Mellitus (DM)
-                        </label>
-                        <label style="font-size: 11px; display: flex; align-items: center; gap: 4px;">
-                            <input type="checkbox" name="hypothyroidism" value="1" {% if history and history.hypothyroidism %}checked{% endif %}>
-                            Hypothyroidism
-                        </label>
-                        <label style="font-size: 11px; display: flex; align-items: center; gap: 4px;">
-                            <input type="checkbox" name="seizures" value="1" {% if history and history.seizures %}checked{% endif %}>
-                            Seizure Disorder
-                        </label>
-                        <label style="font-size: 11px; display: flex; align-items: center; gap: 4px;">
-                            <input type="checkbox" name="comorbidity_others" value="1" {% if history and history.comorbidity_others %}checked{% endif %}>
-                            Other Medical Comorbidities
-                        </label>
+                    <div style="display: grid; grid-template-columns: 1fr; gap: 6px; margin-bottom: 8px; font-size: 11px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px dotted #ddd; padding-bottom: 3px;">
+                            <span>Hypertension (HTN)</span>
+                            <span style="display: flex; gap: 8px;">
+                                <label><input type="radio" name="hypertension" value="1" {% if history and history.hypertension is True %}checked{% endif %}> Yes</label>
+                                <label><input type="radio" name="hypertension" value="0" {% if history and history.hypertension is False %}checked{% endif %}> No</label>
+                                <label style="color:#666;"><input type="radio" name="hypertension" value="" {% if not history or history.hypertension is None %}checked{% endif %}> N/R</label>
+                            </span>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px dotted #ddd; padding-bottom: 3px;">
+                            <span>Diabetes Mellitus (DM)</span>
+                            <span style="display: flex; gap: 8px;">
+                                <label><input type="radio" name="diabetic" value="1" {% if history and history.diabetic is True %}checked{% endif %}> Yes</label>
+                                <label><input type="radio" name="diabetic" value="0" {% if history and history.diabetic is False %}checked{% endif %}> No</label>
+                                <label style="color:#666;"><input type="radio" name="diabetic" value="" {% if not history or history.diabetic is None %}checked{% endif %}> N/R</label>
+                            </span>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px dotted #ddd; padding-bottom: 3px;">
+                            <span>Hypothyroidism</span>
+                            <span style="display: flex; gap: 8px;">
+                                <label><input type="radio" name="hypothyroidism" value="1" {% if history and history.hypothyroidism is True %}checked{% endif %}> Yes</label>
+                                <label><input type="radio" name="hypothyroidism" value="0" {% if history and history.hypothyroidism is False %}checked{% endif %}> No</label>
+                                <label style="color:#666;"><input type="radio" name="hypothyroidism" value="" {% if not history or history.hypothyroidism is None %}checked{% endif %}> N/R</label>
+                            </span>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px dotted #ddd; padding-bottom: 3px;">
+                            <span>Seizure Disorder</span>
+                            <span style="display: flex; gap: 8px;">
+                                <label><input type="radio" name="seizures" value="1" {% if history and history.seizures is True %}checked{% endif %}> Yes</label>
+                                <label><input type="radio" name="seizures" value="0" {% if history and history.seizures is False %}checked{% endif %}> No</label>
+                                <label style="color:#666;"><input type="radio" name="seizures" value="" {% if not history or history.seizures is None %}checked{% endif %}> N/R</label>
+                            </span>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <span>Other Medical Comorbidities</span>
+                            <span style="display: flex; gap: 8px;">
+                                <label><input type="radio" name="comorbidity_others" value="1" {% if history and history.comorbidity_others is True %}checked{% endif %}> Yes</label>
+                                <label><input type="radio" name="comorbidity_others" value="0" {% if history and history.comorbidity_others is False %}checked{% endif %}> No</label>
+                                <label style="color:#666;"><input type="radio" name="comorbidity_others" value="" {% if not history or history.comorbidity_others is None %}checked{% endif %}> N/R</label>
+                            </span>
+                        </div>
                     </div>
                     <div>
                         <label class="access-label">Comorbidity Details / Medication</label>
@@ -107,23 +127,39 @@
                 <!-- Habits -->
                 <fieldset style="border: 1px solid #c0c0c0; padding: 10px; background: #fafafa;">
                     <legend style="font-weight: bold; color: #003366; padding: 0 5px; font-size: 11px;">2. Personal Habits</legend>
-                    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 8px;">
-                        <label style="font-size: 11px; display: flex; align-items: center; gap: 4px;">
-                            <input type="checkbox" name="smoking" value="1" {% if history and history.smoking %}checked{% endif %}>
-                            Smoking (Cigarettes/Bidi)
-                        </label>
-                        <label style="font-size: 11px; display: flex; align-items: center; gap: 4px;">
-                            <input type="checkbox" name="alcohol" value="1" {% if history and history.alcohol %}checked{% endif %}>
-                            Alcohol Intake
-                        </label>
-                        <label style="font-size: 11px; display: flex; align-items: center; gap: 4px;">
-                            <input type="checkbox" name="tobacco_chewing" value="1" {% if history and history.tobacco_chewing %}checked{% endif %}>
-                            Tobacco Chewing / Gutkha
-                        </label>
-                        <label style="font-size: 11px; display: flex; align-items: center; gap: 4px;">
-                            <input type="checkbox" name="habits_others" value="1" {% if history and history.habits_others %}checked{% endif %}>
-                            Other Habits
-                        </label>
+                    <div style="display: grid; grid-template-columns: 1fr; gap: 6px; margin-bottom: 8px; font-size: 11px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px dotted #ddd; padding-bottom: 3px;">
+                            <span>Smoking (Cigarettes/Bidi)</span>
+                            <span style="display: flex; gap: 8px;">
+                                <label><input type="radio" name="smoking" value="1" {% if history and history.smoking is True %}checked{% endif %}> Yes</label>
+                                <label><input type="radio" name="smoking" value="0" {% if history and history.smoking is False %}checked{% endif %}> No</label>
+                                <label style="color:#666;"><input type="radio" name="smoking" value="" {% if not history or history.smoking is None %}checked{% endif %}> N/R</label>
+                            </span>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px dotted #ddd; padding-bottom: 3px;">
+                            <span>Alcohol Intake</span>
+                            <span style="display: flex; gap: 8px;">
+                                <label><input type="radio" name="alcohol" value="1" {% if history and history.alcohol is True %}checked{% endif %}> Yes</label>
+                                <label><input type="radio" name="alcohol" value="0" {% if history and history.alcohol is False %}checked{% endif %}> No</label>
+                                <label style="color:#666;"><input type="radio" name="alcohol" value="" {% if not history or history.alcohol is None %}checked{% endif %}> N/R</label>
+                            </span>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px dotted #ddd; padding-bottom: 3px;">
+                            <span>Tobacco Chewing / Gutkha</span>
+                            <span style="display: flex; gap: 8px;">
+                                <label><input type="radio" name="tobacco_chewing" value="1" {% if history and history.tobacco_chewing is True %}checked{% endif %}> Yes</label>
+                                <label><input type="radio" name="tobacco_chewing" value="0" {% if history and history.tobacco_chewing is False %}checked{% endif %}> No</label>
+                                <label style="color:#666;"><input type="radio" name="tobacco_chewing" value="" {% if not history or history.tobacco_chewing is None %}checked{% endif %}> N/R</label>
+                            </span>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <span>Other Habits</span>
+                            <span style="display: flex; gap: 8px;">
+                                <label><input type="radio" name="habits_others" value="1" {% if history and history.habits_others is True %}checked{% endif %}> Yes</label>
+                                <label><input type="radio" name="habits_others" value="0" {% if history and history.habits_others is False %}checked{% endif %}> No</label>
+                                <label style="color:#666;"><input type="radio" name="habits_others" value="" {% if not history or history.habits_others is None %}checked{% endif %}> N/R</label>
+                            </span>
+                        </div>
                     </div>
                     <div>
                         <label class="access-label">Habits Specifics / Frequency</label>

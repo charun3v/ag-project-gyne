@@ -6,6 +6,8 @@ from datetime import date
 
 from patients.models import Patient
 from core.models import AuditLog
+from core.permissions import can_view_patients, can_enter_followup, can_delete_records
+from core.audit import snapshot_fields, log_field_changes
 from followup.models import (
     FollowUpStatus, FollowUpContactType, ProxyStatus, DiseaseStatus,
     RecurrenceSite, CauseOfDeath, FollowUpInvestigationLink
@@ -19,7 +21,10 @@ from clinical.views import get_patient_baseline_height, get_patient_latest_weigh
 @login_required
 def followup_list_view(request, mr_no):
     """Replicates frmFollowUpList - Longitudinal surveillance tracking and survival timeline."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    if not can_view_patients(request.user):
+        messages.error(request, "Permission denied.")
+        return redirect('dashboard')
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     followups = patient.follow_up_records.filter(soft_deleted=False).select_related(
         'disease_status', 'contact_type', 'recurrence_site', 'cause_of_death', 'encounter'
     ).prefetch_related('recurrence_sites', 'investigation_links', 'encounter__svg_findings')
@@ -33,7 +38,7 @@ def followup_list_view(request, mr_no):
 @login_required
 def followup_form_view(request, mr_no, followup_id=None):
     """Replicates frmFollowUpStatus - Longitudinal visit encounter, recurrence detection & survival status."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     fu = get_object_or_404(FollowUpStatus, follow_up_status_id=followup_id, patient=patient) if followup_id else None
 
     contact_types = FollowUpContactType.objects.filter(is_active=True)
@@ -95,8 +100,7 @@ def followup_form_view(request, mr_no, followup_id=None):
             initial_distant_visceral = False
             initial_rec_plan = ''
             selected_rec_site_ids = set()
-            ned_ds = disease_statuses.filter(status_name__icontains='NED').first() or disease_statuses.first()
-            default_disease_status_id = ned_ds.disease_status_id if ned_ds else None
+            default_disease_status_id = None
     else:
         initial_date_of_recurrence = fu.date_of_recurrence or (prior_rec.date_of_recurrence if prior_rec else None)
         initial_recurrence_detected = fu.recurrence_detected or (True if prior_rec else False)
@@ -142,6 +146,17 @@ def followup_form_view(request, mr_no, followup_id=None):
             linked_investigation_keys.add(f"{link.investigation_type}_{link.investigation_id}")
 
     if request.method == 'POST':
+        if not can_enter_followup(request.user):
+            messages.error(request, "Permission denied: Follow-up entry privileges required.")
+            return redirect('followup_list', mr_no=mr_no)
+        tracked_fu = [
+            'follow_up_date', 'contact_type_id', 'proxy_status_id', 'disease_status_id',
+            'response_status_id', 'recurrence_detected', 'date_of_recurrence',
+            'death_reported', 'date_of_death', 'cause_of_death_id',
+            'ctcae_gi_grade', 'ctcae_gu_grade', 'ctcae_vaginal_grade',
+            'ctcae_hematologic_grade', 'ctcae_neuropathy_grade', 'ctcae_other_grade',
+        ]
+        old_fu_snap = snapshot_fields(fu, tracked_fu)
         if not fu:
             fu = FollowUpStatus(patient=patient, entered_by=request.user.username)
 
@@ -236,6 +251,19 @@ def followup_form_view(request, mr_no, followup_id=None):
             fu.next_fu_notes = request.POST.get('next_fu_notes', '')
 
         fu.performance_notes = request.POST.get('performance_notes', '')
+
+        from core.validation import parse_int_field
+        for g_field in (
+            'ctcae_gi_grade', 'ctcae_gu_grade', 'ctcae_vaginal_grade',
+            'ctcae_hematologic_grade', 'ctcae_neuropathy_grade', 'ctcae_other_grade',
+        ):
+            g_val, g_err = parse_int_field(request.POST.get(g_field), g_field, min_val=0, max_val=5)
+            if g_err:
+                messages.error(request, f"Validation Failed: {g_err}")
+                return redirect('followup_list', mr_no=mr_no)
+            setattr(fu, g_field, g_val)
+        fu.ctcae_notes = request.POST.get('ctcae_notes', '')
+
         fu.last_modified_by = request.user.username
         fu.save()
 
@@ -334,13 +362,15 @@ def followup_form_view(request, mr_no, followup_id=None):
             for m_id in request.POST.getlist('link_molecular_ids'):
                 FollowUpInvestigationLink.objects.create(follow_up=fu, investigation_type='Molecular', investigation_id=int(m_id))
 
-        AuditLog.objects.create(
-            username=request.user.username,
-            full_name=request.user.first_name,
+        log_field_changes(
+            request.user,
+            'tblFollowUpStatus',
+            f"{patient.mr_no}-FU#{fu.follow_up_status_id}",
+            old_fu_snap,
+            fu,
+            tracked_fu,
             action="UPDATE" if followup_id else "INSERT",
-            table_affected="tblFollowUpStatus",
-            record_ref=f"{patient.mr_no}-FU#{fu.follow_up_status_id}",
-            notes=f"Saved follow-up visit: {fu.disease_status}"
+            notes=f"Saved follow-up visit: {fu.disease_status}",
         )
 
         messages.success(request, f"Follow-up visit record ({fu.follow_up_date}) saved.")
@@ -415,11 +445,11 @@ def followup_form_view(request, mr_no, followup_id=None):
 @login_required
 def followup_delete_view(request, mr_no, followup_id):
     """Allows administrators to delete (soft-delete) a specific follow-up entry."""
-    if not (request.user.is_staff or request.user.is_superuser):
-        messages.error(request, "Permission denied: Administrator privileges required to delete follow-up records.")
+    if not can_delete_records(request.user):
+        messages.error(request, "Permission denied: Record deletion privileges required.")
         return redirect('followup_list', mr_no=mr_no)
 
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     fu = get_object_or_404(FollowUpStatus, follow_up_status_id=followup_id, patient=patient)
 
     if request.method == 'POST':

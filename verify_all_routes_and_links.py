@@ -34,51 +34,82 @@ def run_full_audit():
     if not admin_user:
         admin_user = User.objects.create_superuser('audit_admin', 'audit@example.com', 'auditpass123')
 
-    # Fetch Representative Clinical Fixtures from the Database
+    # Fetch Representative Clinical Fixtures from the Database (seed inside isolated DB if empty)
+    from datetime import date
     pt = Patient.objects.filter(soft_deleted=False).first()
-    assert pt is not None, "At least one patient must exist in the database for route testing"
+    if not pt:
+        pt = Patient.objects.create(mr_no="ROUTE-ISO-001", pt_name="Route Audit Test", sex="Female", date_of_registration=date(2026, 1, 1), phone="9999999999")
     mr_no = pt.mr_no
     print(f"Using baseline patient MR No: {mr_no} ({pt.pt_name})")
 
     enc = Encounter.objects.filter(soft_deleted=False).first()
-    encounter_id = enc.clinical_id if enc else 1
-    enc_mr_no = enc.patient.mr_no if enc else mr_no
+    if not enc:
+        enc = Encounter.objects.create(
+            patient=pt,
+            encounter_type=EncounterType.objects.first(),
+            encounter_date=date(2026, 1, 2),
+        )
+    encounter_id = enc.clinical_id
+    enc_mr_no = enc.patient.mr_no
 
     ebrt = EBRTCourse.objects.filter(soft_deleted=False).first()
-    ebrt_id = ebrt.ebrt_course_id if ebrt else 1
-    ebrt_mr_no = ebrt.patient.mr_no if ebrt else mr_no
+    if not ebrt:
+        ebrt = EBRTCourse.objects.create(patient=pt)
+    ebrt_id = ebrt.ebrt_course_id
+    ebrt_mr_no = ebrt.patient.mr_no
 
     brachy = BrachyCourse.objects.filter(soft_deleted=False).first()
-    brachy_id = brachy.brachy_course_id if brachy else 1
-    brachy_mr_no = brachy.patient.mr_no if brachy else mr_no
+    if not brachy:
+        brachy = BrachyCourse.objects.create(patient=pt, linked_ebrt_course=ebrt)
+    brachy_id = brachy.brachy_course_id
+    brachy_mr_no = brachy.patient.mr_no
 
     nact = NACTCourse.objects.filter(soft_deleted=False).first()
-    nact_id = nact.nact_course_id if nact else 1
-    nact_mr_no = nact.patient.mr_no if nact else mr_no
+    if not nact:
+        nact = NACTCourse.objects.create(patient=pt)
+    nact_id = nact.nact_course_id
+    nact_mr_no = nact.patient.mr_no
 
     conc = ConcurrentChemoCourse.objects.filter(soft_deleted=False).first()
-    conc_id = conc.conc_chemo_course_id if conc else 1
-    conc_mr_no = conc.patient.mr_no if conc else mr_no
+    if not conc:
+        conc = ConcurrentChemoCourse.objects.create(patient=pt, linked_ebrt_course=ebrt)
+    conc_id = conc.conc_chemo_course_id
+    conc_mr_no = conc.patient.mr_no
 
     adj = AdjuvantChemoCourse.objects.filter(soft_deleted=False).first()
-    adj_id = adj.adjuvant_course_id if adj else 1
-    adj_mr_no = adj.patient.mr_no if adj else mr_no
+    if not adj:
+        adj = AdjuvantChemoCourse.objects.create(patient=pt)
+    adj_id = adj.adjuvant_course_id
+    adj_mr_no = adj.patient.mr_no
 
     blood = BloodInvestigation.objects.first()
-    blood_id = blood.blood_id if blood else 1
-    blood_mr_no = blood.patient.mr_no if blood else mr_no
+    if not blood:
+        blood = BloodInvestigation.objects.create(patient=pt, test_date=date(2026, 1, 2))
+    blood_id = blood.blood_id
+    blood_mr_no = blood.patient.mr_no
 
     path = PathologyInvestigation.objects.first()
-    path_id = path.path_id if path else 1
-    path_mr_no = path.patient.mr_no if path else mr_no
+    if not path:
+        path = PathologyInvestigation.objects.create(patient=pt, path_date=date(2026, 1, 2))
+    path_id = path.path_id
+    path_mr_no = path.patient.mr_no
 
     img = ImagingInvestigation.objects.first()
-    img_id = img.imaging_id if img else 1
-    img_mr_no = img.patient.mr_no if img else mr_no
+    if not img:
+        from investigations.models import ImagingType
+        img = ImagingInvestigation.objects.create(
+            patient=pt,
+            imaging_date=date(2026, 1, 2),
+            imaging_type=ImagingType.objects.first(),
+        )
+    img_id = img.imaging_id
+    img_mr_no = img.patient.mr_no
 
     fu = FollowUpStatus.objects.first()
-    fu_id = fu.follow_up_status_id if fu else 1
-    fu_mr_no = fu.patient.mr_no if fu else mr_no
+    if not fu:
+        fu = FollowUpStatus.objects.create(patient=pt, follow_up_date=date(2026, 2, 1))
+    fu_id = fu.follow_up_status_id
+    fu_mr_no = fu.patient.mr_no
 
     role = Role.objects.first()
     role_id = role.role_id if role else 1
@@ -214,4 +245,7 @@ def run_full_audit():
 
 
 if __name__ == '__main__':
-    run_full_audit()
+    from core.isolated_test_env import isolated_test_database
+    with isolated_test_database(load_lookups=True) as tmp_backup_dir:
+        bs.set_backup_destination_folder(tmp_backup_dir)
+        run_full_audit()

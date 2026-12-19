@@ -1,27 +1,32 @@
 @echo off
 title Python Setup and Diagnostic
-cd /d "D:\n3v\My projects\Databases\Gynae\Gynae database\AG project - Gyne"
+cd /d "%~dp0"
 echo ========================================================
-echo Configuring Python for Gynae Database...
+echo Configuring Python 3.13 + Django 5.2 LTS for Gynae Database...
 echo ========================================================
 echo.
 
-echo Testing Python executable: > python_diagnostic.log
-"C:\Users\charu\AppData\Local\Python\pythoncore-3.15-64\python.exe" -V >> python_diagnostic.log 2>&1
-echo Testing py launcher: >> python_diagnostic.log
-py -V >> python_diagnostic.log 2>&1
+echo Detecting Python 3.13 (or 3.12 fallback): > python_diagnostic.log
+set "PY_CMD="
+py -3.13 -V >> python_diagnostic.log 2>&1 && set "PY_CMD=py -3.13"
+if not defined PY_CMD (
+    py -3.12 -V >> python_diagnostic.log 2>&1 && set "PY_CMD=py -3.12"
+)
+if not defined PY_CMD (
+    echo ERROR: Neither Python 3.13 nor Python 3.12 is installed. >> python_diagnostic.log
+    echo ERROR: Please install Python 3.13 (officially supported by Django 5.2 LTS).
+    pause
+    exit /b 1
+)
 
-echo Checking pip: >> python_diagnostic.log
-py -m pip --version >> python_diagnostic.log 2>&1
-
-echo Creating clean virtual environment in venv_new... >> python_diagnostic.log
-py -m venv venv_new >> python_diagnostic.log 2>&1
+echo Using %PY_CMD% to build venv_new... >> python_diagnostic.log
+%PY_CMD% -m venv venv_new >> python_diagnostic.log 2>&1
 
 echo Installing project requirements in venv_new... >> python_diagnostic.log
 ".\venv_new\Scripts\python.exe" -m pip install --upgrade pip >> python_diagnostic.log 2>&1
-".\venv_new\Scripts\pip.exe" install Django>=4.2,<5.0 python-dotenv pillow reportlab svglib pypdf openpyxl >> python_diagnostic.log 2>&1
+".\venv_new\Scripts\python.exe" -m pip install -r requirements.txt >> python_diagnostic.log 2>&1
 
-echo Testing Django check with new venv: >> python_diagnostic.log
+echo Testing Django check with venv_new: >> python_diagnostic.log
 ".\venv_new\Scripts\python.exe" manage.py check >> python_diagnostic.log 2>&1
 
 echo Done! >> python_diagnostic.log

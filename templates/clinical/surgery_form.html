@@ -1,0 +1,154 @@
+{% extends 'base.html' %}
+
+{% block title %}Definitive Surgery & Pathology - {{ patient.mr_no }}{% endblock %}
+
+{% block content %}
+<div class="patient-banner">
+    <div>
+        <span class="pt-name">{{ patient.pt_name }}</span>
+        <span class="pt-meta"> (MR No: <strong>{{ patient.mr_no }}</strong> | {{ patient.age }}y / {{ patient.sex }})</span>
+    </div>
+    <div>
+        <span class="pt-badge">Definitive Surgery &amp; Surgical Pathology</span>
+    </div>
+</div>
+
+<div class="access-form-box">
+    <div class="access-form-header">
+        <span>🔪 {% if surgery %}Edit Surgery Record{% else %}Add Definitive Surgery &amp; Pathology{% endif %}</span>
+        <a href="{% url 'patient_dashboard' patient.mr_no %}" style="color: #fff; text-decoration: underline; font-size: 11px;">Back to Patient Dashboard</a>
+    </div>
+    <div class="access-form-body">
+        <form method="post" action="">
+            {% csrf_token %}
+            <div style="display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 10px; margin-bottom: 10px;">
+                <div>
+                    <label class="access-label">Surgical Procedure *</label>
+                    <input type="text" name="procedure_name" class="access-input" required
+                           value="{% if surgery %}{{ surgery.procedure_name }}{% endif %}"
+                           placeholder="e.g. Type III Radical Hysterectomy + B/L Pelvic Lymphadenectomy">
+                </div>
+                <div>
+                    <label class="access-label">Surgery Date</label>
+                    <input type="date" name="surgery_date" class="access-input" max="{% now 'Y-m-d' %}"
+                           value="{% if surgery and surgery.surgery_date %}{{ surgery.surgery_date|date:'Y-m-d' }}{% endif %}">
+                </div>
+                <div>
+                    <label class="access-label">Surgical Intent</label>
+                    <select name="surgical_intent" class="access-select">
+                        <option value="">-- Select Intent --</option>
+                        {% for val, lbl in intent_choices %}
+                            <option value="{{ val }}" {% if surgery and surgery.surgical_intent == val %}selected{% endif %}>{{ lbl }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+
+            <fieldset style="border: 1px solid #b0c4de; padding: 10px; margin-bottom: 12px; background: #fbfcfe;">
+                <legend style="font-weight: bold; color: #003366; font-size: 11px; padding: 0 5px;">🔬 Structured Surgical Pathology</legend>
+                <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 10px;">
+                    <div>
+                        <label class="access-label">Margin Status</label>
+                        <select name="margin_status" class="access-select">
+                            <option value="">-- Select Margin Status --</option>
+                            {% for val, lbl in margin_choices %}
+                                <option value="{{ val }}" {% if surgery and surgery.margin_status == val %}selected{% endif %}>{{ lbl }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div>
+                        <label class="access-label">Myometrial / Depth Invasion</label>
+                        <select name="myometrial_invasion" class="access-select">
+                            <option value="">-- Select Depth --</option>
+                            {% for val, lbl in myo_choices %}
+                                <option value="{{ val }}" {% if surgery and surgery.myometrial_invasion == val %}selected{% endif %}>{{ lbl }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div>
+                        <label class="access-label">Pathological Nodal Status</label>
+                        <select name="nodal_status" class="access-select">
+                            <option value="">-- Select Nodal Status --</option>
+                            {% for val, lbl in nodal_choices %}
+                                <option value="{{ val }}" {% if surgery and surgery.nodal_status == val %}selected{% endif %}>{{ lbl }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                </div>
+
+                <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; align-items: end; margin-bottom: 8px;">
+                    <div>
+                        <label class="access-label">LVSI (Lymphovascular Space Invasion)</label>
+                        <div style="display: flex; gap: 10px; font-size: 11px; padding: 4px 0;">
+                            <label><input type="radio" name="lvsi" value="1" {% if surgery and surgery.lvsi is True %}checked{% endif %}> Yes</label>
+                            <label><input type="radio" name="lvsi" value="0" {% if surgery and surgery.lvsi is False %}checked{% endif %}> No</label>
+                            <label><input type="radio" name="lvsi" value="" {% if not surgery or surgery.lvsi is None %}checked{% endif %}> N/R</label>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="access-label">Parametrial Invasion (Path)</label>
+                        <div style="display: flex; gap: 10px; font-size: 11px; padding: 4px 0;">
+                            <label><input type="radio" name="parametrial_involvement_path" value="1" {% if surgery and surgery.parametrial_involvement_path is True %}checked{% endif %}> Yes</label>
+                            <label><input type="radio" name="parametrial_involvement_path" value="0" {% if surgery and surgery.parametrial_involvement_path is False %}checked{% endif %}> No</label>
+                            <label><input type="radio" name="parametrial_involvement_path" value="" {% if not surgery or surgery.parametrial_involvement_path is None %}checked{% endif %}> N/R</label>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="access-label">Nodes Examined</label>
+                        <input type="number" min="0" name="nodes_examined" class="access-input" value="{% if surgery and surgery.nodes_examined != None %}{{ surgery.nodes_examined }}{% endif %}">
+                    </div>
+                    <div>
+                        <label class="access-label">Positive Nodes</label>
+                        <input type="number" min="0" name="nodes_positive" class="access-input" value="{% if surgery and surgery.nodes_positive != None %}{{ surgery.nodes_positive }}{% endif %}">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="access-label">Additional Surgical Pathology Notes</label>
+                    <textarea name="pathology_notes" class="access-textarea" rows="2" placeholder="Tumor size, stromal invasion depth, adnexal/omentum details...">{% if surgery %}{{ surgery.pathology_notes|default:'' }}{% endif %}</textarea>
+                </div>
+            </fieldset>
+
+            <div style="display: flex; gap: 8px; background: #e0e6ed; padding: 8px; border: 1px solid #b8c4d2;">
+                <button type="submit" class="btn-access btn-primary-action">💾 Save Surgery Record</button>
+                <button type="submit" name="save_patient_dashboard" class="btn-access" style="background: #003366; color: #fff;">💾 Save &amp; Return to Dashboard</button>
+                <div style="flex-grow: 1;"></div>
+                <a href="{% url 'patient_summary' patient.mr_no %}" class="btn-access">📋 Patient Summary</a>
+            </div>
+        </form>
+
+        {% if surgeries %}
+        <div style="margin-top: 16px;">
+            <strong style="color: #003366; font-size: 12px;">Recorded Surgeries ({{ surgeries|length }}):</strong>
+            <table class="access-table" style="margin-top: 6px;">
+                <thead>
+                    <tr>
+                        <th>Date</th><th>Procedure</th><th>Intent</th><th>LVSI</th><th>Margins</th><th>Myometrial Inv.</th><th>Nodes</th><th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for s in surgeries %}
+                    <tr>
+                        <td>{{ s.surgery_date|date:'d-M-Y'|default:'-' }}</td>
+                        <td><strong>{{ s.procedure_name }}</strong></td>
+                        <td>{{ s.surgical_intent|default:'-' }}</td>
+                        <td>{% if s.lvsi is True %}Yes{% elif s.lvsi is False %}No{% else %}N/R{% endif %}</td>
+                        <td>{{ s.margin_status|default:'-' }}</td>
+                        <td>{{ s.myometrial_invasion|default:'-' }}</td>
+                        <td>{% if s.nodes_examined != None %}{{ s.nodes_positive|default:0 }}/{{ s.nodes_examined }}{% else %}{{ s.nodal_status|default:'-' }}{% endif %}</td>
+                        <td>
+                            <a href="{% url 'surgery_edit' patient.mr_no s.surgery_id %}" class="btn-access" style="font-size: 10px;">✏️ Edit</a>
+                            <form method="post" action="{% url 'surgery_delete' patient.mr_no s.surgery_id %}" style="display:inline;">
+                                {% csrf_token %}
+                                <button type="submit" class="btn-access" style="font-size: 10px; color: #b00000;" onclick="return confirm('Delete this surgery record?');">🗑️</button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

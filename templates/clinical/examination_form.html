@@ -81,18 +81,24 @@
                         <span style="font-weight: bold; color: #003366; font-size: 11px;">
                             Parametrial Invasion
                         </span>
-                        <div style="display: flex; gap: 12px; align-items: center;">
+                        <div style="display: flex; gap: 10px; align-items: center;">
                             <label style="font-size: 11px; font-weight: bold; cursor: pointer; color: #b00000; display: flex; align-items: center; gap: 4px;">
                                 <input type="radio" name="parametrial_invasion" id="para_inv_yes" value="1" 
-                                       {% if encounter and encounter.parametrial_invasion %}checked{% endif %} 
+                                       {% if encounter and encounter.parametrial_invasion is True %}checked{% endif %} 
                                        onchange="toggleParametrialInvasion()">
                                 YES
                             </label>
                             <label style="font-size: 11px; font-weight: bold; cursor: pointer; color: #006622; display: flex; align-items: center; gap: 4px;">
                                 <input type="radio" name="parametrial_invasion" id="para_inv_no" value="0" 
-                                       {% if not encounter or not encounter.parametrial_invasion %}checked{% endif %} 
+                                       {% if encounter and encounter.parametrial_invasion is False %}checked{% endif %} 
                                        onchange="toggleParametrialInvasion()">
                                 NO
+                            </label>
+                            <label style="font-size: 10.5px; cursor: pointer; color: #555; display: flex; align-items: center; gap: 4px;">
+                                <input type="radio" name="parametrial_invasion" id="para_inv_nr" value="" 
+                                       {% if not encounter or encounter.parametrial_invasion is None %}checked{% endif %} 
+                                       onchange="toggleParametrialInvasion()">
+                                Not Recorded
                             </label>
                         </div>
                     </div>
@@ -126,18 +132,24 @@
                             <span style="font-weight: bold; color: #003366; font-size: 11px;">
                                 Rectal Invasion
                             </span>
-                            <div style="display: flex; gap: 12px; align-items: center;">
+                            <div style="display: flex; gap: 10px; align-items: center;">
                                 <label style="font-size: 11px; font-weight: bold; cursor: pointer; color: #b00000; display: flex; align-items: center; gap: 4px;">
                                     <input type="radio" name="rectal_invasion" id="rectal_inv_yes" value="1" 
-                                           {% if encounter and encounter.rectal_invasion %}checked{% endif %} 
+                                           {% if encounter and encounter.rectal_invasion is True %}checked{% endif %} 
                                            onchange="toggleRectalInvasion()">
                                     YES
                                 </label>
                                 <label style="font-size: 11px; font-weight: bold; cursor: pointer; color: #006622; display: flex; align-items: center; gap: 4px;">
                                     <input type="radio" name="rectal_invasion" id="rectal_inv_no" value="0" 
-                                           {% if not encounter or not encounter.rectal_invasion %}checked{% endif %} 
+                                           {% if encounter and encounter.rectal_invasion is False %}checked{% endif %} 
                                            onchange="toggleRectalInvasion()">
                                     NO
+                                </label>
+                                <label style="font-size: 10.5px; cursor: pointer; color: #555; display: flex; align-items: center; gap: 4px;">
+                                    <input type="radio" name="rectal_invasion" id="rectal_inv_nr" value="" 
+                                           {% if not encounter or encounter.rectal_invasion is None %}checked{% endif %} 
+                                           onchange="toggleRectalInvasion()">
+                                    N/R
                                 </label>
                             </div>
                         </div>
@@ -152,18 +164,24 @@
                             <span style="font-weight: bold; color: #003366; font-size: 11px;">
                                 Vaginal Invasion
                             </span>
-                            <div style="display: flex; gap: 12px; align-items: center;">
+                            <div style="display: flex; gap: 10px; align-items: center;">
                                 <label style="font-size: 11px; font-weight: bold; cursor: pointer; color: #b00000; display: flex; align-items: center; gap: 4px;">
                                     <input type="radio" name="vaginal_invasion" id="vaginal_inv_yes" value="1" 
-                                           {% if encounter and encounter.vaginal_invasion %}checked{% endif %} 
+                                           {% if encounter and encounter.vaginal_invasion is True %}checked{% endif %} 
                                            onchange="toggleVaginalInvasion()">
                                     YES
                                 </label>
                                 <label style="font-size: 11px; font-weight: bold; cursor: pointer; color: #006622; display: flex; align-items: center; gap: 4px;">
                                     <input type="radio" name="vaginal_invasion" id="vaginal_inv_no" value="0" 
-                                           {% if not encounter or not encounter.vaginal_invasion %}checked{% endif %} 
+                                           {% if encounter and encounter.vaginal_invasion is False %}checked{% endif %} 
                                            onchange="toggleVaginalInvasion()">
                                     NO
+                                </label>
+                                <label style="font-size: 10.5px; cursor: pointer; color: #555; display: flex; align-items: center; gap: 4px;">
+                                    <input type="radio" name="vaginal_invasion" id="vaginal_inv_nr" value="" 
+                                           {% if not encounter or encounter.vaginal_invasion is None %}checked{% endif %} 
+                                           onchange="toggleVaginalInvasion()">
+                                    N/R
                                 </label>
                             </div>
                         </div>
@@ -193,18 +211,24 @@
                             <span style="font-weight: bold; color: #003366; font-size: 11px;">
                                 Bladder Mucosa
                             </span>
-                            <div style="display: flex; gap: 12px; align-items: center;">
+                            <div style="display: flex; gap: 10px; align-items: center;">
                                 <label style="font-size: 11px; font-weight: bold; cursor: pointer; color: #b00000; display: flex; align-items: center; gap: 4px;">
                                     <input type="radio" name="bladder_invasion" id="bladder_inv_yes" value="1" 
-                                           {% if encounter and encounter.bladder_invasion %}checked{% endif %} 
+                                           {% if encounter and encounter.bladder_invasion is True %}checked{% endif %} 
                                            onchange="toggleBladderInvasion()">
                                     YES
                                 </label>
                                 <label style="font-size: 11px; font-weight: bold; cursor: pointer; color: #006622; display: flex; align-items: center; gap: 4px;">
                                     <input type="radio" name="bladder_invasion" id="bladder_inv_no" value="0" 
-                                           {% if not encounter or not encounter.bladder_invasion %}checked{% endif %} 
+                                           {% if encounter and encounter.bladder_invasion is False %}checked{% endif %} 
                                            onchange="toggleBladderInvasion()">
                                     NO
+                                </label>
+                                <label style="font-size: 10.5px; cursor: pointer; color: #555; display: flex; align-items: center; gap: 4px;">
+                                    <input type="radio" name="bladder_invasion" id="bladder_inv_nr" value="" 
+                                           {% if not encounter or encounter.bladder_invasion is None %}checked{% endif %} 
+                                           onchange="toggleBladderInvasion()">
+                                    N/R
                                 </label>
                             </div>
                         </div>
@@ -220,16 +244,21 @@
                         <span style="font-weight: bold; color: #003366; font-size: 11px;">
                             Clinical Lymph Node Invasion
                         </span>
-                        <div style="display: flex; gap: 12px; align-items: center;">
+                        <div style="display: flex; gap: 10px; align-items: center;">
                             <label style="font-size: 11px; font-weight: bold; cursor: pointer; color: #b00000; display: flex; align-items: center; gap: 4px;">
                                 <input type="radio" name="nodal_invasion" id="nodal_inv_yes" value="1" 
                                        onchange="toggleNodalInvasion()">
                                 YES
                             </label>
                             <label style="font-size: 11px; font-weight: bold; cursor: pointer; color: #006622; display: flex; align-items: center; gap: 4px;">
-                                <input type="radio" name="nodal_invasion" id="nodal_inv_no" value="0" checked
+                                <input type="radio" name="nodal_invasion" id="nodal_inv_no" value="0"
                                        onchange="toggleNodalInvasion()">
                                 NO
+                            </label>
+                            <label style="font-size: 10.5px; cursor: pointer; color: #555; display: flex; align-items: center; gap: 4px;">
+                                <input type="radio" name="nodal_invasion" id="nodal_inv_nr" value="" checked
+                                       onchange="toggleNodalInvasion()">
+                                N/R
                             </label>
                         </div>
                     </div>

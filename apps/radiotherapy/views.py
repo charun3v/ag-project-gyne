@@ -9,6 +9,11 @@ import json
 from patients.models import Patient
 from core.models import AuditLog
 from core.views import is_admin_user
+from core.permissions import (
+    can_view_patients, can_enter_treatment, can_enter_dosimetry, can_delete_records,
+)
+from core.validation import parse_float_field, parse_int_field, parse_tristate_bool
+from core.audit import snapshot_fields, log_field_changes
 from clinical.models import Encounter, EncounterType
 from radiotherapy.models import (
     EBRTCourse, EBRTIntent, EBRTTechnique, EBRTSite, TreatmentCentre, RTMachine,
@@ -38,7 +43,10 @@ def parse_date_str(val):
 @login_required
 def radiotherapy_hub_view(request, mr_no):
     """Central Radiotherapy Hub replicating frmRadiotherapy with EBRT and Brachy subforms."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    if not can_view_patients(request.user):
+        messages.error(request, "Permission denied.")
+        return redirect('dashboard')
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
 
     ebrt_courses = patient.ebrt_courses.filter(soft_deleted=False).prefetch_related('sites__ebrt_site', 'interruptions')
     brachy_courses = patient.brachy_courses.filter(soft_deleted=False).prefetch_related(
@@ -55,100 +63,57 @@ def radiotherapy_hub_view(request, mr_no):
         'course_status'
     )
 
-    # Compute Radiobiological EQD2 totals and Course Summary metrics
+    from .dosimetry import compute_ebrt_course_eqd2, compute_brachy_course_dosimetry
+
+    ebrt_eqd2_summary = []
+    for eb in ebrt_courses:
+        eb_dos = compute_ebrt_course_eqd2(eb)
+        eb.summary_tumor_eqd2 = eb_dos['tumor_eqd2']
+        eb.summary_oar_eqd2 = eb_dos['oar_eqd2']
+        ebrt_eqd2_summary.append(eb_dos)
+
+    # Compute separate Brachy EQD2 and (only when linked_ebrt_course is tagged) Combined EQD2
     eqd2_summary = []
     for br in brachy_courses:
-        tumor_eqd2 = 0.0
-        bladder_eqd2 = 0.0
-        rectum_eqd2 = 0.0
-        sigmoid_eqd2 = 0.0
+        dos = compute_brachy_course_dosimetry(br)
+        total_fx_count = dos['fx_count']
 
-        total_physical_dose = 0.0
-        total_hrctv_d90 = 0.0
-        total_rectum_2cc = 0.0
-        total_bladder_2cc = 0.0
-        total_sigmoid_2cc = 0.0
-        total_fx_count = 0
-
-        # Linked EBRT dose
-        linked_ebrt = br.linked_ebrt_course or ebrt_courses.first()
-        if linked_ebrt and linked_ebrt.total_dose_gy and linked_ebrt.total_fractions:
-            ebrt_dose = linked_ebrt.total_dose_gy
-            ebrt_fx = linked_ebrt.total_fractions
-            tumor_eqd2 += BrachyFraction.calculate_eqd2(ebrt_dose, ebrt_fx, br.alpha_beta_tumor or 10.0)
-            bladder_eqd2 += BrachyFraction.calculate_eqd2(ebrt_dose, ebrt_fx, br.alpha_beta_bladder or 3.0)
-            rectum_eqd2 += BrachyFraction.calculate_eqd2(ebrt_dose, ebrt_fx, br.alpha_beta_rectum or 3.0)
-            sigmoid_eqd2 += BrachyFraction.calculate_eqd2(ebrt_dose, ebrt_fx, br.alpha_beta_sigmoid or 3.0)
-
-        # Add Brachy fractions & aggregate course totals
-        for sess in br.sessions.all():
-            for fx in sess.fractions.all():
-                total_fx_count += 1
-                if fx.dose_delivered_gy:
-                    total_physical_dose += fx.dose_delivered_gy
-                if fx.hrctv_d90_gy:
-                    total_hrctv_d90 += fx.hrctv_d90_gy
-                    tumor_eqd2 += BrachyFraction.calculate_eqd2(fx.hrctv_d90_gy, 1, br.alpha_beta_tumor or 10.0)
-                elif fx.dose_delivered_gy:
-                    tumor_eqd2 += BrachyFraction.calculate_eqd2(fx.dose_delivered_gy, 1, br.alpha_beta_tumor or 10.0)
-                
-                if fx.bladder_dose_2cc_gy:
-                    total_bladder_2cc += fx.bladder_dose_2cc_gy
-                    bladder_eqd2 += BrachyFraction.calculate_eqd2(fx.bladder_dose_2cc_gy, 1, br.alpha_beta_bladder or 3.0)
-                if fx.rectum_dose_2cc_gy:
-                    total_rectum_2cc += fx.rectum_dose_2cc_gy
-                    rectum_eqd2 += BrachyFraction.calculate_eqd2(fx.rectum_dose_2cc_gy, 1, br.alpha_beta_rectum or 3.0)
-                if fx.sigmoid_dose_2cc_gy:
-                    total_sigmoid_2cc += fx.sigmoid_dose_2cc_gy
-                    sigmoid_eqd2 += BrachyFraction.calculate_eqd2(fx.sigmoid_dose_2cc_gy, 1, br.alpha_beta_sigmoid or 3.0)
-
-        # Keep total_fractions_delivered on model synchronized with actual fractions
-        if br.total_fractions_delivered != total_fx_count:
-            br.total_fractions_delivered = total_fx_count
-            br.save(update_fields=['total_fractions_delivered'])
-
-        # Keep total_fractions_planned synchronized so it never shows delivered > planned
-        if not br.total_fractions_planned or br.total_fractions_planned < total_fx_count:
-            br.total_fractions_planned = total_fx_count
-            br.save(update_fields=['total_fractions_planned'])
-
-        if not br.total_applications_planned:
-            br.total_applications_planned = max(br.sessions.count(), 2)
-            br.save(update_fields=['total_applications_planned'])
-
-        # Attach computed summary attributes to course instance for template rendering
-        br.summary_total_dose = round(total_physical_dose, 1)
-        br.summary_total_hrctv_d90 = round(total_hrctv_d90, 1)
-        br.summary_total_rectum = round(total_rectum_2cc, 1)
-        br.summary_total_bladder = round(total_bladder_2cc, 1)
-        br.summary_total_sigmoid = round(total_sigmoid_2cc, 1)
+        # Attach computed summary attributes without mutating prescribed plans on GET
+        br.summary_fx_delivered = total_fx_count
+        br.has_extra_fractions = bool(br.total_fractions_planned and total_fx_count > br.total_fractions_planned)
+        br.summary_total_dose = dos['physical_delivered_total']
+        br.summary_total_hrctv_d90 = dos['physical_hrctv_d90_total']
+        br.summary_total_rectum = dos['physical_rectum_2cc_total']
+        br.summary_total_bladder = dos['physical_bladder_2cc_total']
+        br.summary_total_sigmoid = dos['physical_sigmoid_2cc_total']
         br.summary_fx_count = total_fx_count
-        br.summary_tumor_eqd2 = round(tumor_eqd2, 1)
-        br.summary_bladder_eqd2 = round(bladder_eqd2, 1)
-        br.summary_rectum_eqd2 = round(rectum_eqd2, 1)
-        br.summary_sigmoid_eqd2 = round(sigmoid_eqd2, 1)
+        br.summary_brachy_tumor_eqd2 = dos['brachy_tumor_eqd2']
+        br.summary_brachy_bladder_eqd2 = dos['brachy_bladder_eqd2']
+        br.summary_brachy_rectum_eqd2 = dos['brachy_rectum_eqd2']
+        br.summary_brachy_sigmoid_eqd2 = dos['brachy_sigmoid_eqd2']
+        br.summary_tumor_eqd2 = dos['combined_tumor_eqd2']
+        br.summary_bladder_eqd2 = dos['combined_bladder_eqd2']
+        br.summary_rectum_eqd2 = dos['combined_rectum_eqd2']
+        br.summary_sigmoid_eqd2 = dos['combined_sigmoid_eqd2']
+        br.summary_dosimetry = dos
 
-        eqd2_summary.append({
-            'course': br,
-            'tumor_eqd2': round(tumor_eqd2, 1),
-            'bladder_eqd2': round(bladder_eqd2, 1),
-            'rectum_eqd2': round(rectum_eqd2, 1),
-            'sigmoid_eqd2': round(sigmoid_eqd2, 1),
-        })
+        eqd2_summary.append(dos)
 
     return render(request, 'radiotherapy/radiotherapy_hub.html', {
         'patient': patient,
         'ebrt_courses': ebrt_courses,
         'brachy_courses': brachy_courses,
+        'ebrt_eqd2_summary': ebrt_eqd2_summary,
         'eqd2_summary': eqd2_summary,
     })
 
 
-def validate_ebrt_chronology(simulation_date, contouring_date, plan_approval_date, ebrt_start_date, ebrt_end_date):
+def validate_ebrt_chronology(simulation_date, contouring_date, plan_approval_date, ebrt_start_date, ebrt_end_date, treatment_status='COMPLETED'):
     """
     Enforces strict chronological sequence:
     Simulation Date <= Contouring Date <= Plan Approval Date <= RT Start Date <= RT End Date
-    (Simulation date cannot be after contouring date - it can be on the same day or before).
+    Future dates are permitted when treatment_status is PLANNED or NOT_STARTED;
+    RT End Date may be future while ONGOING/ON_HOLD; completed/discontinued courses must not have future dates.
     """
     if not simulation_date:
         return False, "Validation Failed: Simulation Date is mandatory for EBRT course."
@@ -164,9 +129,13 @@ def validate_ebrt_chronology(simulation_date, contouring_date, plan_approval_dat
     entered = [(name, d) for name, d in dates if d is not None]
 
     today = date.today()
-    for name, d in entered:
-        if d > today:
-            return False, f"Validation Failed: {name} ({d.strftime('%d-%b-%Y')}) cannot be a future date."
+    status_up = (treatment_status or 'PLANNED').strip().upper()
+    if status_up not in ('PLANNED', 'NOT_STARTED'):
+        for name, d in entered:
+            if name == "RT End Date" and status_up in ('ONGOING', 'ON_HOLD'):
+                continue
+            if d > today:
+                return False, f"Validation Failed: {name} ({d.strftime('%d-%b-%Y')}) cannot be a future date when status is {status_up}."
 
     for i in range(len(entered) - 1):
         name_curr, d_curr = entered[i]
@@ -189,7 +158,7 @@ def ebrt_form_view(request, mr_no, course_id=None):
     Includes planning date chronological validations, targets, gaps,
     and embedded concurrent chemotherapy workflow with completion constraints.
     """
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(EBRTCourse, ebrt_course_id=course_id, patient=patient) if course_id else None
 
     intents = EBRTIntent.objects.filter(is_active=True)
@@ -208,6 +177,9 @@ def ebrt_form_view(request, mr_no, course_id=None):
     concurrent_course = course.concurrent_chemo_courses.first() if course else None
 
     if request.method == 'POST':
+        if not can_enter_treatment(request.user):
+            messages.error(request, "Permission denied: Your role does not allow entering or editing radiotherapy courses.")
+            return redirect('radiotherapy_hub', mr_no=patient.mr_no)
         if course and course.approval_locked:
             messages.error(request, "This record is formally approved and locked against routine modifications.")
             return redirect('ebrt_edit', mr_no=patient.mr_no, course_id=course.ebrt_course_id)
@@ -221,20 +193,49 @@ def ebrt_form_view(request, mr_no, course_id=None):
 
         # Comprehensive Chronological Timeline Validation:
         # Simulation Date <= Contouring Date <= Plan Approval Date <= RT Start Date <= RT End Date
+        raw_status = (request.POST.get('treatment_status') or 'PLANNED').strip().upper()
         is_valid_dates, date_err = validate_ebrt_chronology(
-            simulation_date, contouring_date, plan_approval_date, ebrt_start_date, ebrt_end_date
+            simulation_date, contouring_date, plan_approval_date, ebrt_start_date, ebrt_end_date,
+            treatment_status=raw_status,
         )
         if not is_valid_dates:
             messages.error(request, date_err)
             return redirect('ebrt_edit', mr_no=patient.mr_no, course_id=course.ebrt_course_id) if course else redirect('ebrt_add', mr_no=patient.mr_no)
 
+        # Parse and validate clinical numeric bounds safely
+        tot_dose, err_td = parse_float_field(request.POST.get('total_dose_gy'), 'Total EBRT Dose (Gy)', min_val=0.1, max_val=120.0)
+        tot_fx, err_tf = parse_int_field(request.POST.get('total_fractions'), 'Total EBRT Fractions', min_val=1, max_val=60)
+        dpf, err_dpf = parse_float_field(request.POST.get('dose_per_fraction_gy'), 'Dose per Fraction (Gy)', min_val=0.5, max_val=15.0)
+        conc_planned_val, err_cp = parse_int_field(request.POST.get('conc_planned_cycles') or 5, 'Planned Concurrent Cycles', min_val=0, max_val=20)
+        conc_rec_val, err_cr = parse_int_field(request.POST.get('conc_received_cycles'), 'Received Concurrent Cycles', min_val=0, max_val=20)
+        int_days_val, err_id = parse_int_field(request.POST.get('interruption_days') or 0, 'Interruption Days', min_val=0, max_val=365)
+
+        num_errs = [e for e in (err_td, err_tf, err_dpf, err_cp, err_cr, err_id) if e]
+        if not num_errs and tot_dose is not None and tot_fx is not None:
+            implied_dpf = tot_dose / float(tot_fx)
+            if implied_dpf < 0.5 or implied_dpf > 15.0:
+                num_errs.append(
+                    f"Implied EBRT dose per fraction ({implied_dpf:.2f} Gy/# from {tot_dose:g} Gy / {tot_fx}#) "
+                    f"lies outside safe clinical EBRT range (0.5 - 15.0 Gy/#)."
+                )
+            elif dpf is not None and abs(dpf - implied_dpf) > 0.25:
+                num_errs.append(
+                    f"Total Dose ({tot_dose:g} Gy) / Fractions ({tot_fx}) = {implied_dpf:.2f} Gy/# "
+                    f"does not match entered Dose per Fraction ({dpf:g} Gy/#)."
+                )
+            elif dpf is None:
+                dpf = round(implied_dpf, 2)
+        if num_errs:
+            for e in num_errs:
+                messages.error(request, f"Validation Failed: {e}")
+            return redirect('ebrt_edit', mr_no=patient.mr_no, course_id=course.ebrt_course_id) if course else redirect('ebrt_add', mr_no=patient.mr_no)
+
         # Concurrent Chemotherapy parameters from POST
         concurrent_received = request.POST.get('concurrent_received') == '1'
         conc_regimen_id = request.POST.get('conc_chemo_regimen_id') or None
-        conc_planned = int(request.POST.get('conc_planned_cycles') or 5)
-        conc_received_raw = request.POST.get('conc_received_cycles')
-        if conc_received_raw is not None and conc_received_raw != '':
-            conc_received = int(conc_received_raw)
+        conc_planned = conc_planned_val if conc_planned_val is not None else 5
+        if conc_rec_val is not None:
+            conc_received = conc_rec_val
         elif concurrent_course and concurrent_course.received_cycles is not None:
             conc_received = concurrent_course.received_cycles
         else:
@@ -287,9 +288,17 @@ def ebrt_form_view(request, mr_no, course_id=None):
                 )
                 return redirect('ebrt_edit', mr_no=patient.mr_no, course_id=course.ebrt_course_id) if course.ebrt_course_id else redirect('ebrt_add', mr_no=patient.mr_no)
 
+        tracked_ebrt = [
+            'ebrt_intent_id', 'ebrt_technique_id', 'treatment_centre_id', 'initial_rt_machine_id',
+            'treatment_status', 'total_dose_gy', 'total_fractions', 'dose_per_fraction_gy',
+            'simulation_date', 'contouring_date', 'plan_approval_date', 'ebrt_start_date', 'ebrt_end_date',
+            'treatment_interrupted', 'interruption_days',
+        ]
+        old_ebrt_snap = snapshot_fields(course, tracked_ebrt)
+
         course.ebrt_intent_id = request.POST.get('ebrt_intent_id') or None
         course.ebrt_technique_id = request.POST.get('ebrt_technique_id') or None
-        course.treatment_centre_id = request.POST.get('treatment_centre_id') or 1
+        course.treatment_centre_id = request.POST.get('treatment_centre_id') or None
         course.initial_rt_machine_id = request.POST.get('initial_rt_machine_id') or None
 
         course.treatment_completed = (course.treatment_status == 'COMPLETED')
@@ -310,9 +319,9 @@ def ebrt_form_view(request, mr_no, course_id=None):
             if p_stat:
                 course.course_status = p_stat
 
-        course.total_dose_gy = float(request.POST.get('total_dose_gy')) if request.POST.get('total_dose_gy') else None
-        course.total_fractions = int(request.POST.get('total_fractions')) if request.POST.get('total_fractions') else None
-        course.dose_per_fraction_gy = float(request.POST.get('dose_per_fraction_gy')) if request.POST.get('dose_per_fraction_gy') else None
+        course.total_dose_gy = tot_dose
+        course.total_fractions = tot_fx
+        course.dose_per_fraction_gy = dpf
 
         course.simulation_date = simulation_date
         course.contouring_date = contouring_date
@@ -321,7 +330,7 @@ def ebrt_form_view(request, mr_no, course_id=None):
         course.ebrt_end_date = ebrt_end_date
 
         course.treatment_interrupted = bool(request.POST.get('treatment_interrupted'))
-        course.interruption_days = int(request.POST.get('interruption_days') or 0)
+        course.interruption_days = int_days_val if int_days_val is not None else 0
         course.long_gap_notes = request.POST.get('long_gap_notes', '')
 
         course.last_modified_by = request.user.username
@@ -355,13 +364,15 @@ def ebrt_form_view(request, mr_no, course_id=None):
                 concurrent_course.concurrent_received = False
                 concurrent_course.save()
 
-        AuditLog.objects.create(
-            username=request.user.username,
-            full_name=request.user.first_name,
+        log_field_changes(
+            request.user,
+            'tblEBRTCourse',
+            f"{patient.mr_no}-EBRT#{course.ebrt_course_id}",
+            old_ebrt_snap,
+            course,
+            tracked_ebrt,
             action="UPDATE" if course_id else "INSERT",
-            table_affected="tblEBRTCourse",
-            record_ref=f"{patient.mr_no}-EBRT#{course.ebrt_course_id}",
-            notes=f"Saved EBRT course: {course.total_dose_gy} Gy / {course.total_fractions}# (Concurrent: {'Yes' if concurrent_received else 'No'})"
+            notes=f"Saved EBRT course: {course.total_dose_gy} Gy / {course.total_fractions}# (Concurrent: {'Yes' if concurrent_received else 'No'})",
         )
 
         if concurrent_received:
@@ -425,7 +436,11 @@ def ebrt_concurrent_cycle_save_view(request, mr_no, course_id, cycle_id=None):
     if request.method != 'POST':
         return redirect('ebrt_edit', mr_no=mr_no, course_id=course_id)
 
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    if not can_enter_treatment(request.user):
+        messages.error(request, "Permission denied: Treatment entry privileges required.")
+        return redirect('radiotherapy_hub', mr_no=mr_no)
+
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(EBRTCourse, ebrt_course_id=course_id, patient=patient)
 
     if course.approval_locked:
@@ -560,7 +575,11 @@ def ebrt_concurrent_cycle_delete_view(request, mr_no, course_id, cycle_id):
     if request.method != 'POST':
         return redirect('ebrt_edit', mr_no=mr_no, course_id=course_id)
 
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    if not can_enter_treatment(request.user):
+        messages.error(request, "Permission denied: Treatment entry privileges required.")
+        return redirect('radiotherapy_hub', mr_no=mr_no)
+
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(EBRTCourse, ebrt_course_id=course_id, patient=patient)
 
     if course.approval_locked:
@@ -583,7 +602,7 @@ def ebrt_concurrent_cycle_delete_view(request, mr_no, course_id, cycle_id):
 @login_required
 def brachy_form_view(request, mr_no, course_id=None):
     """Replicates frmBrachySessions - Brachytherapy sessions & EQD2 tissue parameters."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(BrachyCourse, brachy_course_id=course_id, patient=patient) if course_id else None
 
     sources = BrachySourceType.objects.filter(is_active=True)
@@ -594,42 +613,72 @@ def brachy_form_view(request, mr_no, course_id=None):
     ebrt_courses = patient.ebrt_courses.filter(soft_deleted=False).order_by('course_sequence')
 
     if request.method == 'POST':
+        if not can_enter_treatment(request.user):
+            messages.error(request, "Permission denied: Your role does not allow entering or editing brachytherapy courses.")
+            return redirect('radiotherapy_hub', mr_no=patient.mr_no)
+        if course and course.approval_locked:
+            messages.error(request, "This brachytherapy course is formally approved and locked against modifications.")
+            return redirect('brachy_edit', mr_no=patient.mr_no, course_id=course.brachy_course_id)
         if not course:
             course = BrachyCourse(patient=patient, entered_by=request.user.username)
 
+        rx_dose, err_rx = parse_float_field(request.POST.get('prescription_dose_gy'), 'Prescription Dose (Gy)', min_val=0.1, max_val=60.0)
+        apps_planned, err_ap = parse_int_field(request.POST.get('total_applications_planned') or 2, 'Planned Applications', min_val=1, max_val=20)
+        fx_planned, err_fp = parse_int_field(request.POST.get('total_fractions_planned') or 4, 'Planned Fractions', min_val=1, max_val=30)
+        fx_deliv_post, err_fd = parse_int_field(request.POST.get('total_fractions_delivered'), 'Delivered Fractions', min_val=0, max_val=30)
+        ab_t, err_abt = parse_float_field(request.POST.get('alpha_beta_tumor') or 10.0, 'Tumor α/β', min_val=0.5, max_val=30.0)
+        ab_b, err_abb = parse_float_field(request.POST.get('alpha_beta_bladder') or 3.0, 'Bladder α/β', min_val=0.5, max_val=30.0)
+        ab_r, err_abr = parse_float_field(request.POST.get('alpha_beta_rectum') or 3.0, 'Rectum α/β', min_val=0.5, max_val=30.0)
+        ab_s, err_abs = parse_float_field(request.POST.get('alpha_beta_sigmoid') or 3.0, 'Sigmoid α/β', min_val=0.5, max_val=30.0)
+        br_errs = [e for e in (err_rx, err_ap, err_fp, err_fd, err_abt, err_abb, err_abr, err_abs) if e]
+        if br_errs:
+            for e in br_errs:
+                messages.error(request, f"Validation Failed: {e}")
+            return redirect('brachy_edit', mr_no=patient.mr_no, course_id=course.brachy_course_id) if course.brachy_course_id else redirect('brachy_add', mr_no=patient.mr_no)
+
+        tracked_brachy = [
+            'brachy_source_id', 'brachy_dosing_id', 'treatment_centre_id', 'linked_ebrt_course_id',
+            'prescription_dose_gy', 'total_applications_planned', 'total_fractions_planned',
+            'brachy_start_date', 'brachy_end_date', 'alpha_beta_tumor', 'alpha_beta_bladder',
+            'alpha_beta_rectum', 'alpha_beta_sigmoid', 'treatment_status',
+        ]
+        old_brachy_snap = snapshot_fields(course, tracked_brachy)
+
         course.brachy_source_id = request.POST.get('brachy_source_id') or None
         course.brachy_dosing_id = request.POST.get('brachy_dosing_id') or None
-        course.treatment_centre_id = request.POST.get('treatment_centre_id') or 1
+        course.treatment_centre_id = request.POST.get('treatment_centre_id') or None
         course.linked_ebrt_course_id = request.POST.get('linked_ebrt_course_id') or None
 
-        course.prescription_dose_gy = float(request.POST.get('prescription_dose_gy')) if request.POST.get('prescription_dose_gy') else None
-        course.total_applications_planned = int(request.POST.get('total_applications_planned')) if request.POST.get('total_applications_planned') else 2
-        course.total_fractions_planned = int(request.POST.get('total_fractions_planned')) if request.POST.get('total_fractions_planned') else 4
+        course.prescription_dose_gy = rx_dose
+        course.total_applications_planned = apps_planned if apps_planned is not None else 2
+        course.total_fractions_planned = fx_planned if fx_planned is not None else 4
         if course_id:
             course.total_fractions_delivered = BrachyFraction.objects.filter(brachy_session__brachy_course=course).count()
-        elif request.POST.get('total_fractions_delivered'):
-            course.total_fractions_delivered = int(request.POST.get('total_fractions_delivered'))
+        elif fx_deliv_post is not None:
+            course.total_fractions_delivered = fx_deliv_post
         else:
             course.total_fractions_delivered = 0
 
         start_d = parse_date_str(request.POST.get('brachy_start_date'))
         end_d = parse_date_str(request.POST.get('brachy_end_date'))
-        if start_d and start_d > date.today():
-            messages.error(request, f"Validation Failed: Brachy Start Date ({start_d.strftime('%d-%b-%Y')}) cannot be a future date.")
-            return redirect('brachy_edit', mr_no=patient.mr_no, course_id=course.brachy_course_id) if course.brachy_course_id else redirect('brachy_add', mr_no=patient.mr_no)
-        if end_d and end_d > date.today():
-            messages.error(request, f"Validation Failed: Brachy End Date ({end_d.strftime('%d-%b-%Y')}) cannot be a future date.")
-            return redirect('brachy_edit', mr_no=patient.mr_no, course_id=course.brachy_course_id) if course.brachy_course_id else redirect('brachy_add', mr_no=patient.mr_no)
+        raw_br_status = (request.POST.get('treatment_status') or 'PLANNED').strip().upper()
+        if raw_br_status not in ('PLANNED', 'NOT_STARTED'):
+            if start_d and start_d > date.today():
+                messages.error(request, f"Validation Failed: Brachy Start Date ({start_d.strftime('%d-%b-%Y')}) cannot be a future date.")
+                return redirect('brachy_edit', mr_no=patient.mr_no, course_id=course.brachy_course_id) if course.brachy_course_id else redirect('brachy_add', mr_no=patient.mr_no)
+            if end_d and raw_br_status not in ('ONGOING', 'ON_HOLD') and end_d > date.today():
+                messages.error(request, f"Validation Failed: Brachy End Date ({end_d.strftime('%d-%b-%Y')}) cannot be a future date.")
+                return redirect('brachy_edit', mr_no=patient.mr_no, course_id=course.brachy_course_id) if course.brachy_course_id else redirect('brachy_add', mr_no=patient.mr_no)
         if start_d and end_d and end_d < start_d:
             messages.error(request, "Validation Failed: Brachy End Date cannot precede Start Date.")
             return redirect('brachy_edit', mr_no=patient.mr_no, course_id=course.brachy_course_id) if course.brachy_course_id else redirect('brachy_add', mr_no=patient.mr_no)
         course.brachy_start_date = start_d
         course.brachy_end_date = end_d
 
-        course.alpha_beta_tumor = float(request.POST.get('alpha_beta_tumor') or 10.0)
-        course.alpha_beta_bladder = float(request.POST.get('alpha_beta_bladder') or 3.0)
-        course.alpha_beta_rectum = float(request.POST.get('alpha_beta_rectum') or 3.0)
-        course.alpha_beta_sigmoid = float(request.POST.get('alpha_beta_sigmoid') or 3.0)
+        course.alpha_beta_tumor = ab_t if ab_t is not None else 10.0
+        course.alpha_beta_bladder = ab_b if ab_b is not None else 3.0
+        course.alpha_beta_rectum = ab_r if ab_r is not None else 3.0
+        course.alpha_beta_sigmoid = ab_s if ab_s is not None else 3.0
 
         # Treatment Completion & Compliance Validation
         from core.compliance import validate_and_apply_compliance, get_compliance_context
@@ -678,13 +727,15 @@ def brachy_form_view(request, mr_no, course_id=None):
 
         course.save()
 
-        AuditLog.objects.create(
-            username=request.user.username,
-            full_name=request.user.first_name,
+        log_field_changes(
+            request.user,
+            'tblBrachyCourse',
+            f"{patient.mr_no}-Brachy#{course.brachy_course_id}",
+            old_brachy_snap,
+            course,
+            tracked_brachy,
             action="UPDATE" if course_id else "INSERT",
-            table_affected="tblBrachyCourse",
-            record_ref=f"{patient.mr_no}-Brachy#{course.brachy_course_id}",
-            notes=f"Saved Brachytherapy course ({course.brachy_dosing})"
+            notes=f"Saved Brachytherapy course ({course.brachy_dosing})",
         )
 
         messages.success(request, f"Brachytherapy course for {patient.pt_name} saved.")
@@ -698,6 +749,8 @@ def brachy_form_view(request, mr_no, course_id=None):
             return redirect('brachy_edit', mr_no=patient.mr_no, course_id=course.brachy_course_id)
         return redirect('adjuvant_router', mr_no=patient.mr_no)
 
+    from .dosimetry import compute_brachy_course_dosimetry
+
     if course and course.pk:
         sessions = course.sessions.all().prefetch_related(
             'fractions', 'applicator', 'image_guidance', 'clinical_encounter__svg_findings__region'
@@ -705,71 +758,11 @@ def brachy_form_view(request, mr_no, course_id=None):
     else:
         sessions = []
 
-    # Get linked or first EBRT course for sidebar auto-population
-    linked_ebrt = course.linked_ebrt_course if (course and course.linked_ebrt_course) else ebrt_courses.first()
-    ebrt_dose = linked_ebrt.total_dose_gy if (linked_ebrt and linked_ebrt.total_dose_gy) else 45.0
-    ebrt_fx = linked_ebrt.total_fractions if (linked_ebrt and linked_ebrt.total_fractions) else 25
-
-    # Collect all brachy applications/fractions across sessions
-    completed_fractions = []
-    tumor_brachy_eqd2 = 0.0
-    bladder_brachy_eqd2 = 0.0
-    rectum_brachy_eqd2 = 0.0
-    sigmoid_brachy_eqd2 = 0.0
-
-    ab_tumor = course.alpha_beta_tumor if course else 10.0
-    ab_bladder = course.alpha_beta_bladder if course else 3.0
-    ab_rectum = course.alpha_beta_rectum if course else 3.0
-    ab_sigmoid = course.alpha_beta_sigmoid if course else 3.0
-
-    if course and course.pk:
-        for s in sessions:
-            for fx in s.fractions.all().order_by('fraction_number_in_session', 'overall_fraction_number'):
-                d_del = fx.dose_delivered_gy or fx.prescribed_dose_gy or 0.0
-                hrctv = fx.hrctv_d90_gy if fx.hrctv_d90_gy is not None else d_del
-                b_2cc = fx.bladder_dose_2cc_gy or 0.0
-                r_2cc = fx.rectum_dose_2cc_gy or 0.0
-                s_2cc = fx.sigmoid_dose_2cc_gy or 0.0
-
-                # Compute fraction EQD2
-                fx_t_eqd2 = BrachyFraction.calculate_eqd2(hrctv, 1, ab_tumor) if hrctv else 0.0
-                fx_b_eqd2 = BrachyFraction.calculate_eqd2(b_2cc, 1, ab_bladder) if b_2cc else 0.0
-                fx_r_eqd2 = BrachyFraction.calculate_eqd2(r_2cc, 1, ab_rectum) if r_2cc else 0.0
-                fx_s_eqd2 = BrachyFraction.calculate_eqd2(s_2cc, 1, ab_sigmoid) if s_2cc else 0.0
-
-                tumor_brachy_eqd2 += fx_t_eqd2
-                bladder_brachy_eqd2 += fx_b_eqd2
-                rectum_brachy_eqd2 += fx_r_eqd2
-                sigmoid_brachy_eqd2 += fx_s_eqd2
-
-                completed_fractions.append({
-                    'fraction_id': fx.brachy_fraction_id,
-                    'session_id': s.brachy_session_id,
-                    'session_num': s.session_number,
-                    'overall_num': fx.overall_fraction_number,
-                    'fraction_num_in_session': fx.fraction_number_in_session,
-                    'fraction_date': fx.fraction_date,
-                    'dose_delivered': d_del,
-                    'hrctv_d90': hrctv,
-                    'bladder_2cc': b_2cc,
-                    'rectum_2cc': r_2cc,
-                    'sigmoid_2cc': s_2cc,
-                    'tumor_eqd2': round(fx_t_eqd2, 2),
-                    'bladder_eqd2': round(fx_b_eqd2, 2),
-                    'rectum_eqd2': round(fx_r_eqd2, 2),
-                    'sigmoid_eqd2': round(fx_s_eqd2, 2),
-                })
-
-    # Compute baseline EBRT EQD2
-    ebrt_tumor_eqd2 = BrachyFraction.calculate_eqd2(ebrt_dose, ebrt_fx, ab_tumor) if (ebrt_dose and ebrt_fx) else 0.0
-    ebrt_bladder_eqd2 = BrachyFraction.calculate_eqd2(ebrt_dose, ebrt_fx, ab_bladder) if (ebrt_dose and ebrt_fx) else 0.0
-    ebrt_rectum_eqd2 = BrachyFraction.calculate_eqd2(ebrt_dose, ebrt_fx, ab_rectum) if (ebrt_dose and ebrt_fx) else 0.0
-    ebrt_sigmoid_eqd2 = BrachyFraction.calculate_eqd2(ebrt_dose, ebrt_fx, ab_sigmoid) if (ebrt_dose and ebrt_fx) else 0.0
-
-    cumulative_tumor_eqd2 = round(ebrt_tumor_eqd2 + tumor_brachy_eqd2, 1)
-    cumulative_bladder_eqd2 = round(ebrt_bladder_eqd2 + bladder_brachy_eqd2, 1)
-    cumulative_rectum_eqd2 = round(ebrt_rectum_eqd2 + rectum_brachy_eqd2, 1)
-    cumulative_sigmoid_eqd2 = round(ebrt_sigmoid_eqd2 + sigmoid_brachy_eqd2, 1)
+    dos = compute_brachy_course_dosimetry(course)
+    linked_ebrt = dos['linked_ebrt']
+    ebrt_dose = dos['ebrt_dose']
+    ebrt_fx = dos['ebrt_fx']
+    completed_fractions = dos['per_fraction']
 
     from core.lookup_defaults import get_default_lookup_id
     default_centre_id = get_default_lookup_id('centre')
@@ -786,22 +779,23 @@ def brachy_form_view(request, mr_no, course_id=None):
         'applicators': applicators,
         'ebrt_courses': ebrt_courses,
         'sessions': sessions,
+        'dosimetry': dos,
         'linked_ebrt': linked_ebrt,
         'ebrt_dose': ebrt_dose,
         'ebrt_fx': ebrt_fx,
         'completed_fractions': completed_fractions,
-        'ebrt_tumor_eqd2': round(ebrt_tumor_eqd2, 1),
-        'ebrt_bladder_eqd2': round(ebrt_bladder_eqd2, 1),
-        'ebrt_rectum_eqd2': round(ebrt_rectum_eqd2, 1),
-        'ebrt_sigmoid_eqd2': round(ebrt_sigmoid_eqd2, 1),
-        'tumor_brachy_eqd2': round(tumor_brachy_eqd2, 1),
-        'bladder_brachy_eqd2': round(bladder_brachy_eqd2, 1),
-        'rectum_brachy_eqd2': round(rectum_brachy_eqd2, 1),
-        'sigmoid_brachy_eqd2': round(sigmoid_brachy_eqd2, 1),
-        'cumulative_tumor_eqd2': cumulative_tumor_eqd2,
-        'cumulative_bladder_eqd2': cumulative_bladder_eqd2,
-        'cumulative_rectum_eqd2': cumulative_rectum_eqd2,
-        'cumulative_sigmoid_eqd2': cumulative_sigmoid_eqd2,
+        'ebrt_tumor_eqd2': dos['ebrt_tumor_eqd2'],
+        'ebrt_bladder_eqd2': dos['ebrt_bladder_eqd2'],
+        'ebrt_rectum_eqd2': dos['ebrt_rectum_eqd2'],
+        'ebrt_sigmoid_eqd2': dos['ebrt_sigmoid_eqd2'],
+        'tumor_brachy_eqd2': dos['brachy_tumor_eqd2'],
+        'bladder_brachy_eqd2': dos['brachy_bladder_eqd2'],
+        'rectum_brachy_eqd2': dos['brachy_rectum_eqd2'],
+        'sigmoid_brachy_eqd2': dos['brachy_sigmoid_eqd2'],
+        'cumulative_tumor_eqd2': dos['combined_tumor_eqd2'],
+        'cumulative_bladder_eqd2': dos['combined_bladder_eqd2'],
+        'cumulative_rectum_eqd2': dos['combined_rectum_eqd2'],
+        'cumulative_sigmoid_eqd2': dos['combined_sigmoid_eqd2'],
         'default_centre_id': default_centre_id,
     }
     ctx.update(get_compliance_context(course))
@@ -811,14 +805,18 @@ def brachy_form_view(request, mr_no, course_id=None):
 @login_required
 def brachy_session_form_view(request, mr_no, course_id, session_id=None):
     """Replicates frmBrachySessions - Insertion session and fraction dosimetry."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(BrachyCourse, brachy_course_id=course_id, patient=patient)
     session = get_object_or_404(BrachySession, brachy_session_id=session_id, brachy_course=course) if session_id else None
 
-    # Check approval lock
-    if session and session.approval_locked and request.method == 'POST':
-        messages.error(request, "This brachy application is approved and locked. Unapprove the course before editing.")
-        return redirect('brachy_edit', mr_no=patient.mr_no, course_id=course.brachy_course_id)
+    # Check approval lock and RBAC
+    if request.method == 'POST':
+        if not can_enter_treatment(request.user):
+            messages.error(request, "Permission denied: Your role does not allow modifying brachytherapy applications.")
+            return redirect('brachy_edit', mr_no=patient.mr_no, course_id=course.brachy_course_id)
+        if course.approval_locked or (session and session.approval_locked):
+            messages.error(request, "This brachytherapy course/application is approved and locked. Unapprove the course before editing.")
+            return redirect('brachy_edit', mr_no=patient.mr_no, course_id=course.brachy_course_id)
 
     applicators = ApplicatorType.objects.filter(active=True).order_by('display_order', 'name')
     guidances = BrachyImageGuidance.objects.filter(is_active=True)
@@ -920,20 +918,39 @@ def brachy_session_form_view(request, mr_no, course_id, session_id=None):
                     overall_fraction_number=course.total_fractions_delivered + 1
                 )
 
+            # Parse fraction dosimetry safely
+            fx_dose, err_fd = parse_float_field(request.POST.get('dose_delivered_gy'), 'Delivered Dose (Gy)', min_val=0.0, max_val=25.0)
+            fx_dwell, err_dw = parse_float_field(request.POST.get('total_dwell_time_seconds') or 0, 'Dwell Time (s)', min_val=0.0, max_val=7200.0)
+            fx_b, err_b = parse_float_field(request.POST.get('bladder_dose_2cc_gy'), 'Bladder 2cc (Gy)', min_val=0.0, max_val=25.0)
+            fx_r, err_r = parse_float_field(request.POST.get('rectum_dose_2cc_gy'), 'Rectum 2cc (Gy)', min_val=0.0, max_val=25.0)
+            fx_s, err_s = parse_float_field(request.POST.get('sigmoid_dose_2cc_gy'), 'Sigmoid 2cc (Gy)', min_val=0.0, max_val=25.0)
+            fx_d90, err_d90 = parse_float_field(request.POST.get('hrctv_d90_gy'), 'HR-CTV D90 (Gy)', min_val=0.0, max_val=30.0)
+            fx_d98, err_d98 = parse_float_field(request.POST.get('hrctv_d98_gy'), 'HR-CTV D98 (Gy)', min_val=0.0, max_val=30.0)
+            fx_vol, err_vol = parse_float_field(request.POST.get('volume_hrctv_cc'), 'HR-CTV Volume (cc)', min_val=0.0, max_val=500.0)
+            fx_pt_a, err_pta = parse_float_field(request.POST.get('point_a_dose_gy'), 'Point A Dose (Gy)', min_val=0.0, max_val=25.0)
+            fx_trak, err_trak = parse_float_field(request.POST.get('trak_gy_m2'), 'TRAK (Gy·m²)', min_val=0.0, max_val=1.0)
+            fx_errs = [e for e in (err_fd, err_dw, err_b, err_r, err_s, err_d90, err_d98, err_vol, err_pta, err_trak) if e]
+            if fx_errs:
+                for e in fx_errs:
+                    messages.error(request, f"Validation Failed: {e}")
+                return redirect('brachy_session_edit', mr_no=patient.mr_no, course_id=course.brachy_course_id, session_id=session.brachy_session_id)
+
             fraction.fraction_date = session.session_date
-            fraction.prescribed_dose_gy = float(request.POST.get('dose_delivered_gy')) if request.POST.get('dose_delivered_gy') else None
-            fraction.dose_delivered_gy = float(request.POST.get('dose_delivered_gy')) if request.POST.get('dose_delivered_gy') else None
-            fraction.total_dwell_time_seconds = float(request.POST.get('total_dwell_time_seconds') or 0)
+            fraction.prescribed_dose_gy = fx_dose
+            fraction.dose_delivered_gy = fx_dose
+            fraction.total_dwell_time_seconds = fx_dwell if fx_dwell is not None else 0.0
 
             # OAR doses (2cc)
-            fraction.bladder_dose_2cc_gy = float(request.POST.get('bladder_dose_2cc_gy')) if request.POST.get('bladder_dose_2cc_gy') else None
-            fraction.rectum_dose_2cc_gy = float(request.POST.get('rectum_dose_2cc_gy')) if request.POST.get('rectum_dose_2cc_gy') else None
-            fraction.sigmoid_dose_2cc_gy = float(request.POST.get('sigmoid_dose_2cc_gy')) if request.POST.get('sigmoid_dose_2cc_gy') else None
+            fraction.bladder_dose_2cc_gy = fx_b
+            fraction.rectum_dose_2cc_gy = fx_r
+            fraction.sigmoid_dose_2cc_gy = fx_s
 
-            # Target coverage
-            fraction.hrctv_d90_gy = float(request.POST.get('hrctv_d90_gy')) if request.POST.get('hrctv_d90_gy') else None
-            fraction.hrctv_d98_gy = float(request.POST.get('hrctv_d98_gy')) if request.POST.get('hrctv_d98_gy') else None
-            fraction.volume_hrctv_cc = float(request.POST.get('volume_hrctv_cc')) if request.POST.get('volume_hrctv_cc') else None
+            # Target coverage & Point A / TRAK
+            fraction.hrctv_d90_gy = fx_d90
+            fraction.hrctv_d98_gy = fx_d98
+            fraction.volume_hrctv_cc = fx_vol
+            fraction.point_a_dose_gy = fx_pt_a
+            fraction.trak_gy_m2 = fx_trak
             fraction.save()
 
             # Update delivered count on course
@@ -1201,9 +1218,17 @@ def brachy_application_save_view(request, mr_no, course_id, session_id, fraction
     if request.method != 'POST':
         return redirect('brachy_edit', mr_no=mr_no, course_id=course_id)
 
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    if not can_enter_dosimetry(request.user):
+        messages.error(request, "Permission denied: Your role does not have Brachytherapy Dosimetry privileges.")
+        return redirect('brachy_edit', mr_no=mr_no, course_id=course_id)
+
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(BrachyCourse, brachy_course_id=course_id, patient=patient)
     session = get_object_or_404(BrachySession, brachy_session_id=session_id, brachy_course=course)
+
+    if course.approval_locked or session.approval_locked:
+        messages.error(request, "This brachytherapy course/application is formally approved and locked against fraction dose modifications.")
+        return redirect('brachy_edit', mr_no=patient.mr_no, course_id=course.brachy_course_id)
 
     if fraction_id:
         fraction = get_object_or_404(BrachyFraction, brachy_fraction_id=fraction_id, brachy_session=session)
@@ -1230,16 +1255,42 @@ def brachy_application_save_view(request, mr_no, course_id, session_id, fraction
         messages.error(request, f"Application date ({f_date.strftime('%d-%b-%Y')}) cannot be before the session insertion date ({session.session_date.strftime('%d-%b-%Y')}).")
         return redirect('brachy_edit', mr_no=patient.mr_no, course_id=course.brachy_course_id)
 
-    fraction.fraction_date = f_date
-    fraction.dose_delivered_gy = float(request.POST.get('dose_delivered_gy')) if request.POST.get('dose_delivered_gy') else 0.0
-    fraction.prescribed_dose_gy = fraction.dose_delivered_gy
-    fraction.total_dwell_time_seconds = float(request.POST.get('total_dwell_time_seconds') or 0.0)
+    fx_dose, err_fd = parse_float_field(request.POST.get('dose_delivered_gy'), 'Delivered Dose (Gy)', min_val=0.0, max_val=25.0)
+    fx_dwell, err_dw = parse_float_field(request.POST.get('total_dwell_time_seconds') or 0, 'Dwell Time (s)', min_val=0.0, max_val=7200.0)
+    fx_d90, err_d90 = parse_float_field(request.POST.get('hrctv_d90_gy'), 'HR-CTV D90 (Gy)', min_val=0.0, max_val=30.0)
+    fx_vol, err_vol = parse_float_field(request.POST.get('volume_hrctv_cc'), 'HR-CTV Volume (cc)', min_val=0.0, max_val=500.0)
+    fx_b, err_b = parse_float_field(request.POST.get('bladder_dose_2cc_gy'), 'Bladder 2cc (Gy)', min_val=0.0, max_val=25.0)
+    fx_r, err_r = parse_float_field(request.POST.get('rectum_dose_2cc_gy'), 'Rectum 2cc (Gy)', min_val=0.0, max_val=25.0)
+    fx_s, err_s = parse_float_field(request.POST.get('sigmoid_dose_2cc_gy'), 'Sigmoid 2cc (Gy)', min_val=0.0, max_val=25.0)
+    fx_pt_a, err_pta = parse_float_field(request.POST.get('point_a_dose_gy'), 'Point A Dose (Gy)', min_val=0.0, max_val=25.0)
+    fx_trak, err_trak = parse_float_field(request.POST.get('trak_gy_m2'), 'TRAK (Gy·m²)', min_val=0.0, max_val=1.0)
+    fx_errs = [e for e in (err_fd, err_dw, err_d90, err_vol, err_b, err_r, err_s, err_pta, err_trak) if e]
+    if fx_errs:
+        for e in fx_errs:
+            messages.error(request, f"Validation Failed: {e}")
+        return redirect('brachy_edit', mr_no=patient.mr_no, course_id=course.brachy_course_id)
 
-    fraction.hrctv_d90_gy = float(request.POST.get('hrctv_d90_gy')) if request.POST.get('hrctv_d90_gy') else None
-    fraction.volume_hrctv_cc = float(request.POST.get('volume_hrctv_cc')) if request.POST.get('volume_hrctv_cc') else None
-    fraction.bladder_dose_2cc_gy = float(request.POST.get('bladder_dose_2cc_gy')) if request.POST.get('bladder_dose_2cc_gy') else None
-    fraction.rectum_dose_2cc_gy = float(request.POST.get('rectum_dose_2cc_gy')) if request.POST.get('rectum_dose_2cc_gy') else None
-    fraction.sigmoid_dose_2cc_gy = float(request.POST.get('sigmoid_dose_2cc_gy')) if request.POST.get('sigmoid_dose_2cc_gy') else None
+    tracked_fx = [
+        'fraction_date', 'dose_delivered_gy', 'total_dwell_time_seconds',
+        'hrctv_d90_gy', 'volume_hrctv_cc', 'bladder_dose_2cc_gy',
+        'rectum_dose_2cc_gy', 'sigmoid_dose_2cc_gy', 'point_a_dose_gy', 'trak_gy_m2',
+    ]
+    old_fx_snap = snapshot_fields(fraction, tracked_fx)
+
+    fraction.fraction_date = f_date
+    fraction.dose_delivered_gy = fx_dose if fx_dose is not None else 0.0
+    fraction.prescribed_dose_gy = fraction.dose_delivered_gy
+    fraction.total_dwell_time_seconds = fx_dwell if fx_dwell is not None else 0.0
+
+    fraction.hrctv_d90_gy = fx_d90
+    fraction.volume_hrctv_cc = fx_vol
+    fraction.bladder_dose_2cc_gy = fx_b
+    fraction.rectum_dose_2cc_gy = fx_r
+    fraction.sigmoid_dose_2cc_gy = fx_s
+    if hasattr(fraction, 'point_a_dose_gy'):
+        fraction.point_a_dose_gy = fx_pt_a
+    if hasattr(fraction, 'trak_gy_m2'):
+        fraction.trak_gy_m2 = fx_trak
     fraction.fraction_notes = request.POST.get('fraction_notes', '')
     fraction.save()
 
@@ -1250,13 +1301,15 @@ def brachy_application_save_view(request, mr_no, course_id, session_id, fraction
     course.brachy_end_date = f_date
     course.save()
 
-    AuditLog.objects.create(
-        username=request.user.username,
-        full_name=request.user.first_name,
+    log_field_changes(
+        request.user,
+        'tblBrachyFractions',
+        f"Fraction#{fraction.brachy_fraction_id}",
+        old_fx_snap,
+        fraction,
+        tracked_fx,
         action="UPDATE" if fraction_id else "INSERT",
-        table_affected="tblBrachyFractions",
-        record_ref=f"Fraction#{fraction.brachy_fraction_id}",
-        notes=f"Saved brachy application #{fraction.overall_fraction_number}: {fraction.dose_delivered_gy} Gy ({fraction.fraction_date})"
+        notes=f"Saved brachy application #{fraction.overall_fraction_number}: {fraction.dose_delivered_gy} Gy ({fraction.fraction_date})",
     )
 
     messages.success(request, f"Brachytherapy Application #{fraction.overall_fraction_number} ({fraction.dose_delivered_gy} Gy) saved.")
@@ -1266,15 +1319,18 @@ def brachy_application_save_view(request, mr_no, course_id, session_id, fraction
 @login_required
 def ebrt_course_delete_view(request, mr_no, course_id):
     """Allows administrators to delete (soft-delete) an EBRT course."""
-    if not (request.user.is_staff or request.user.is_superuser):
-        messages.error(request, "Permission denied: Administrator privileges required to delete an EBRT course.")
+    if not can_delete_records(request.user):
+        messages.error(request, "Permission denied: Record deletion privileges required to delete an EBRT course.")
         return redirect('radiotherapy_hub', mr_no=mr_no)
 
     if request.method != 'POST':
         return redirect('radiotherapy_hub', mr_no=mr_no)
 
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(EBRTCourse, ebrt_course_id=course_id, patient=patient)
+    if course.approval_locked:
+        messages.error(request, "Cannot delete an approved, locked EBRT course. Unapprove first.")
+        return redirect('radiotherapy_hub', mr_no=mr_no)
     seq = course.course_sequence
     course.soft_deleted = True
     course.save()
@@ -1295,15 +1351,18 @@ def ebrt_course_delete_view(request, mr_no, course_id):
 @login_required
 def brachy_course_delete_view(request, mr_no, course_id):
     """Allows administrators to delete (soft-delete) a Brachytherapy course."""
-    if not (request.user.is_staff or request.user.is_superuser):
-        messages.error(request, "Permission denied: Administrator privileges required to delete a Brachytherapy course.")
+    if not can_delete_records(request.user):
+        messages.error(request, "Permission denied: Record deletion privileges required to delete a Brachytherapy course.")
         return redirect('radiotherapy_hub', mr_no=mr_no)
 
     if request.method != 'POST':
         return redirect('radiotherapy_hub', mr_no=mr_no)
 
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(BrachyCourse, brachy_course_id=course_id, patient=patient)
+    if course.approval_locked:
+        messages.error(request, "Cannot delete an approved, locked Brachytherapy course. Unapprove first.")
+        return redirect('radiotherapy_hub', mr_no=mr_no)
     seq = course.course_sequence
     course.soft_deleted = True
     course.save()
@@ -1324,16 +1383,19 @@ def brachy_course_delete_view(request, mr_no, course_id):
 @login_required
 def brachy_application_delete_view(request, mr_no, course_id, session_id, fraction_id):
     """Deletes a brachy fraction."""
-    if not (request.user.is_staff or request.user.is_superuser):
-        messages.error(request, "Permission denied: Administrator privileges required to delete a Brachy fraction.")
+    if not (can_delete_records(request.user) or can_enter_dosimetry(request.user)):
+        messages.error(request, "Permission denied: Privileges required to delete a Brachy fraction.")
         return redirect('brachy_edit', mr_no=mr_no, course_id=course_id)
 
     if request.method != 'POST':
         return redirect('brachy_edit', mr_no=mr_no, course_id=course_id)
 
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(BrachyCourse, brachy_course_id=course_id, patient=patient)
     session = get_object_or_404(BrachySession, brachy_session_id=session_id, brachy_course=course)
+    if course.approval_locked or session.approval_locked:
+        messages.error(request, "Cannot delete fractions from an approved, locked Brachytherapy course/application.")
+        return redirect('brachy_edit', mr_no=mr_no, course_id=course_id)
     fraction = get_object_or_404(BrachyFraction, brachy_fraction_id=fraction_id, brachy_session=session)
 
     f_num = fraction.overall_fraction_number
@@ -1358,16 +1420,19 @@ def brachy_application_delete_view(request, mr_no, course_id, session_id, fracti
 @login_required
 def brachy_session_delete_view(request, mr_no, course_id, session_id):
     """Deletes an entire brachy application and its fractions."""
-    if not (request.user.is_staff or request.user.is_superuser):
-        messages.error(request, "Permission denied: Administrator privileges required to delete a Brachy application.")
+    if not can_delete_records(request.user):
+        messages.error(request, "Permission denied: Record deletion privileges required to delete a Brachy application.")
         return redirect('brachy_edit', mr_no=mr_no, course_id=course_id)
 
     if request.method != 'POST':
         return redirect('brachy_edit', mr_no=mr_no, course_id=course_id)
 
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(BrachyCourse, brachy_course_id=course_id, patient=patient)
     session = get_object_or_404(BrachySession, brachy_session_id=session_id, brachy_course=course)
+    if course.approval_locked or session.approval_locked:
+        messages.error(request, "Cannot delete an approved, locked Brachytherapy application.")
+        return redirect('brachy_edit', mr_no=mr_no, course_id=course_id)
 
     s_num = session.session_number
     session.delete()

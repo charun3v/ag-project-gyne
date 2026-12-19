@@ -173,9 +173,9 @@
                         </div>
                         <div>
                             <strong>Rectal / Vaginal / Bladder:</strong>
-                            Rectal: {% if enc.rectal_invasion %}Involved{% else %}Free{% endif %} |
+                            Rectal: {% if enc.rectal_invasion == True %}Involved{% elif enc.rectal_invasion == False %}Free{% else %}Not recorded{% endif %} |
                             Vaginal: {{ enc.vaginal_invasion_display }} |
-                            Bladder: {% if enc.bladder_invasion %}Involved{% else %}Free{% endif %}
+                            Bladder: {% if enc.bladder_invasion == True %}Involved{% elif enc.bladder_invasion == False %}Free{% else %}Not recorded{% endif %}
                         </div>
                         <div>
                             <strong>Tumour Size:</strong> {{ enc.tumour_size_cm|default:'-' }} × {{ enc.tumour_size_2_cm|default:'-' }}{% if enc.tumour_size_3_cm %} × {{ enc.tumour_size_3_cm }}{% endif %} cm
@@ -249,6 +249,29 @@
         </div>
     </div>
 
+<!-- Surgery & Histopathology Summary -->
+<div class="summary-card">
+    <div class="summary-card-header" style="display: flex; justify-content: space-between; align-items: center;">
+        <span>🔪 4b. Definitive Surgery &amp; Surgical Pathology ({{ surgery_records|length }})</span>
+        <a href="{% url 'surgery_detail' patient.mr_no %}" class="no-print" style="color: #003366; text-decoration: underline;">Add / Manage Surgery</a>
+    </div>
+    <div class="summary-card-body">
+        {% for s in surgery_records %}
+            <div style="border-bottom: 1px dashed #ccc; padding-bottom: 5px; margin-bottom: 5px; font-size: 11px;">
+                <div><strong>{{ s.procedure_name|default:'Surgical Procedure' }}</strong> ({{ s.surgery_date|date:'d-M-Y'|default:'Date N/R' }}){% if s.surgical_intent %} &mdash; {{ s.surgical_intent }}{% endif %}</div>
+                <div style="margin-top: 2px; color: #333;">
+                    <strong>Margins:</strong> {{ s.margin_status|default:'Not recorded' }} |
+                    <strong>LVSI:</strong> {% if s.lvsi == True %}Present{% elif s.lvsi == False %}Absent{% else %}Not recorded{% endif %} |
+                    <strong>Myometrial Invasion:</strong> {{ s.myometrial_invasion|default:'Not recorded' }} |
+                    <strong>Nodes (+/Total):</strong> {{ s.nodes_positive|default_if_none:'-' }} / {{ s.nodes_examined|default_if_none:'-' }}
+                </div>
+            </div>
+        {% empty %}
+            <div style="color: #666; font-style: italic;">No surgical procedures recorded.</div>
+        {% endfor %}
+    </div>
+</div>
+
 <!-- Radiotherapy Course Summary -->
 <div class="summary-card">
     <div class="summary-card-header">
@@ -262,14 +285,14 @@
                 <strong style="color: #003366;">External Beam RT (EBRT):</strong>
                 {% for eb in ebrt_courses %}
                     <div style="margin-top: 6px; padding-bottom: 8px; border-bottom: 1px dashed #d0d0d0; line-height: 1.5;">
-                        <div>Technique: <strong>{{ eb.ebrt_technique.technique_name|default:'-' }}</strong> | Intent: <strong>{{ eb.ebrt_intent.intent_name|default:'Radical' }}</strong></div>
+                        <div>Technique: <strong>{{ eb.ebrt_technique.technique_name|default:'Not recorded' }}</strong> | Intent: <strong>{{ eb.ebrt_intent.intent_name|default:'Not recorded' }}</strong></div>
                         <div>Total Dose: <strong>{{ eb.total_dose_gy|default:'0' }} Gy</strong> in {{ eb.total_fractions|default:'0' }} fractions ({{ eb.dose_per_fraction_gy|default:'-' }} Gy/#)</div>
                         <div>
                             Targets: <strong>
                             {% for s in eb.sites.all %}
                                 {{ s.ebrt_site.site_name }}{% if not forloop.last %}, {% endif %}
                             {% empty %}
-                                None specified
+                                Not recorded
                             {% endfor %}
                             </strong>
                         </div>
@@ -282,7 +305,7 @@
                             {% if conc.concurrent_received %}
                             <div style="margin-top: 8px; margin-left: 14px; padding: 6px 10px; background: #f0f7ff; border-left: 3px solid #003366; font-size: 11px;">
                                 <div style="font-weight: bold; color: #003366; margin-bottom: 4px;">
-                                    💊 Concurrent Chemotherapy (with EBRT): {{ conc.chemo_regimen.regimen_code|default:'Cisplatin' }} ({{ conc.cycles.count }}/{{ conc.planned_cycles }} cycles)
+                                    💊 Concurrent Chemotherapy (with EBRT): {{ conc.chemo_regimen.regimen_code|default:'Not recorded' }} ({{ conc.cycles.count }}/{{ conc.planned_cycles }} cycles)
                                 </div>
                                 {% for ccyc in conc.cycles.all %}
                                 <div style="margin-bottom: 3px;">
@@ -310,7 +333,7 @@
                 <strong style="color: #003366;">Brachytherapy:</strong>
                 {% for br in brachy_courses %}
                     <div style="margin-top: 6px; padding-bottom: 8px; border-bottom: 1px dashed #d0d0d0; line-height: 1.5;">
-                        <div>Dosing / Source: <strong>{{ br.brachy_dosing.dosing_point|default:'Point A' }}</strong> ({{ br.brachy_source.source_name|default:'HDR Ir-192' }})</div>
+                        <div>Dosing / Source: <strong>{% if br.brachy_dosing %}{{ br.brachy_dosing.dosing_point }}{% elif br.sessions.first and br.sessions.first.brachy_dosing %}{{ br.sessions.first.brachy_dosing.dosing_point }}{% else %}Not recorded{% endif %}</strong> ({% if br.brachy_source %}{{ br.brachy_source.source_name }}{% elif br.sessions.first and br.sessions.first.brachy_source %}{{ br.sessions.first.brachy_source.source_name }}{% else %}Not recorded{% endif %})</div>
                         <div>Delivered Fractions: <strong>{{ br.total_fractions_delivered }} / {{ br.total_fractions_planned }}</strong> planned (Prescription: {{ br.prescription_dose_gy|default:0 }} Gy)</div>
                         <div>Dates: {{ br.brachy_start_date|date:'d-M-Y'|default:'-' }} to {{ br.brachy_end_date|date:'d-M-Y'|default:'-' }}</div>
                         <div>Applications Logged: {{ br.sessions.count }} | Status: <strong>{{ br.get_treatment_status_display|default:'Planned' }}</strong>{% if br.compliance_reason %} <span style="color: #b71c1c; font-size: 11px;">(Reason: {{ br.compliance_reason.reason_name }}{% if br.compliance_reason_other %} &mdash; {{ br.compliance_reason_other }}{% endif %})</span>{% endif %}</div>
@@ -332,6 +355,39 @@
                 {% endfor %}
             </div>
         </div>
+
+        {% if rt_dosimetry.ebrt_eqd2_list or rt_dosimetry.brachy_eqd2_list %}
+        <div style="margin-top: 10px; padding: 8px 10px; background: #f0fdf4; border: 1px solid #86efac; border-radius: 3px; font-size: 11px;">
+            <strong style="color: #166534;">📐 Radiobiological EQD2 Summary:</strong>
+            {% for eb_dos in rt_dosimetry.ebrt_eqd2_list %}
+                <div style="margin-top: 3px;">
+                    • <strong>EBRT #{{ eb_dos.course.course_sequence }}:</strong>
+                    {% if eb_dos.has_dose %}
+                        Tumour <strong>{{ eb_dos.tumor_eqd2 }} Gy₁₀</strong> | OAR <strong>{{ eb_dos.oar_eqd2 }} Gy₃</strong>
+                    {% else %}Not recorded{% endif %}
+                </div>
+            {% endfor %}
+            {% for br_dos in rt_dosimetry.brachy_eqd2_list %}
+                <div style="margin-top: 3px;">
+                    • <strong>Brachy #{{ br_dos.course.course_sequence }} (Alone):</strong>
+                    Tumour {% if br_dos.brachy_tumor_eqd2 is not None %}<strong>{{ br_dos.brachy_tumor_eqd2 }} Gy₁₀</strong>{% else %}Not recorded{% endif %} |
+                    Bladder 2cc {% if br_dos.brachy_bladder_eqd2 is not None %}<strong>{{ br_dos.brachy_bladder_eqd2 }} Gy₃</strong>{% else %}Not recorded{% endif %} |
+                    Rectum 2cc {% if br_dos.brachy_rectum_eqd2 is not None %}<strong>{{ br_dos.brachy_rectum_eqd2 }} Gy₃</strong>{% else %}Not recorded{% endif %} |
+                    Sigmoid 2cc {% if br_dos.brachy_sigmoid_eqd2 is not None %}<strong>{{ br_dos.brachy_sigmoid_eqd2 }} Gy₃</strong>{% else %}Not recorded{% endif %}
+                    {% if br_dos.has_missing_oar %}<span style="color: #b45309;"> (⚠️ {{ br_dos.oar_warnings|join:", " }})</span>{% endif %}
+                </div>
+                {% if br_dos.is_linked %}
+                <div style="margin-top: 2px; padding-left: 12px; color: #14532d;">
+                    ↳ <strong>Combined Total (EBRT #{{ br_dos.linked_ebrt.course_sequence }} + Brachy #{{ br_dos.course.course_sequence }}):</strong>
+                    Tumour {% if br_dos.combined_tumor_eqd2 is not None %}<strong>{{ br_dos.combined_tumor_eqd2 }} Gy₁₀</strong>{% else %}Pending{% endif %} |
+                    Bladder 2cc {% if br_dos.combined_bladder_eqd2 is not None %}<strong>{{ br_dos.combined_bladder_eqd2 }} Gy₃</strong>{% else %}Not recorded{% endif %} |
+                    Rectum 2cc {% if br_dos.combined_rectum_eqd2 is not None %}<strong>{{ br_dos.combined_rectum_eqd2 }} Gy₃</strong>{% else %}Not recorded{% endif %} |
+                    Sigmoid 2cc {% if br_dos.combined_sigmoid_eqd2 is not None %}<strong>{{ br_dos.combined_sigmoid_eqd2 }} Gy₃</strong>{% else %}Not recorded{% endif %}
+                </div>
+                {% endif %}
+            {% endfor %}
+        </div>
+        {% endif %}
     </div>
 </div>
 
@@ -428,6 +484,15 @@
                     via {{ fu.contact_type.contact_type|default:'Clinic' }}
                     {% if fu.recurrence_detected %}
                         <span style="color: #b00000; font-weight: bold;">[RECURRENCE: {{ fu.recurrence_sites_display|default:fu.recurrence_site.site_name|default:'Confirmed' }}]</span>
+                    {% endif %}
+                    {% if fu.ctcae_gi_grade is not None or fu.ctcae_gu_grade is not None or fu.ctcae_vaginal_grade is not None or fu.ctcae_hematologic_grade is not None %}
+                        <span style="color: #9a3412; font-size: 10px;">
+                            [CTCAE:
+                            {% if fu.ctcae_gi_grade is not None %}GI G{{ fu.ctcae_gi_grade }} {% endif %}
+                            {% if fu.ctcae_gu_grade is not None %}GU G{{ fu.ctcae_gu_grade }} {% endif %}
+                            {% if fu.ctcae_vaginal_grade is not None %}Vag G{{ fu.ctcae_vaginal_grade }} {% endif %}
+                            {% if fu.ctcae_hematologic_grade is not None %}Heme G{{ fu.ctcae_hematologic_grade }}{% endif %}]
+                        </span>
                     {% endif %}
                 </div>
                 <div>

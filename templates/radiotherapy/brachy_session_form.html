@@ -320,8 +320,20 @@
                     </div>
                 </div>
 
-                <!-- Secondary Parameters (Dwell Time & Volume) -->
-                <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 6px; padding-top: 6px; border-top: 1px dashed #d0dbe5;">
+                <!-- Secondary Parameters (Point A, TRAK, Dwell Time & Volume) -->
+                <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 6px; padding-top: 6px; border-top: 1px dashed #d0dbe5;">
+                    <div>
+                        <label class="access-label">Point A Dose (Gy)</label>
+                        <input type="number" step="0.01" name="point_a_dose_gy"
+                               value="{% if fraction and fraction.point_a_dose_gy %}{{ fraction.point_a_dose_gy }}{% endif %}"
+                               class="access-input" placeholder="e.g. 7.0">
+                    </div>
+                    <div>
+                        <label class="access-label">TRAK (Gy·m²)</label>
+                        <input type="number" step="0.0001" name="trak_gy_m2"
+                               value="{% if fraction and fraction.trak_gy_m2 %}{{ fraction.trak_gy_m2 }}{% endif %}"
+                               class="access-input" placeholder="e.g. 0.0045">
+                    </div>
                     <div>
                         <label class="access-label">Total Dwell Time (seconds)</label>
                         <input type="number" step="0.1" name="total_dwell_time_seconds" 

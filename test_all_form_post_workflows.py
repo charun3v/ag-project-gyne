@@ -241,4 +241,6 @@ def run_post_verification():
 
 
 if __name__ == '__main__':
-    run_post_verification()
+    from core.isolated_test_env import isolated_test_database
+    with isolated_test_database(load_lookups=True):
+        run_post_verification()

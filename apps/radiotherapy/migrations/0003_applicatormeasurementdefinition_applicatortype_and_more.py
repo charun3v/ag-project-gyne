@@ -8,14 +8,27 @@ def seed_applicator_rules(apps, schema_editor):
     ApplicatorType = apps.get_model('radiotherapy', 'ApplicatorType')
     ApplicatorMeasurementDefinition = apps.get_model('radiotherapy', 'ApplicatorMeasurementDefinition')
     ApplicatorFieldRule = apps.get_model('radiotherapy', 'ApplicatorFieldRule')
-    from django.db import connection
+    BrachySession = apps.get_model('radiotherapy', 'BrachySession')
 
-    # 1. Copy existing Ovoid_Size_mm to Legacy_Ovoid_Size_mm safely
-    with connection.cursor() as cursor:
-        try:
-            cursor.execute("UPDATE tblBrachySessions SET Legacy_Ovoid_Size_mm = Ovoid_Size_mm WHERE Ovoid_Size_mm IS NOT NULL AND Legacy_Ovoid_Size_mm IS NULL;")
-        except Exception as e:
-            pass
+    # 1. Copy existing Ovoid_Size_mm to Legacy_Ovoid_Size_mm safely (cross-DB quoted)
+    qn = schema_editor.connection.ops.quote_name
+    table_name = BrachySession._meta.db_table
+    with schema_editor.connection.cursor() as cursor:
+        existing_tables = {t.lower(): t for t in schema_editor.connection.introspection.table_names(cursor)}
+        actual_table = existing_tables.get(table_name.lower())
+        if actual_table:
+            cols = {
+                c.name.lower(): c.name
+                for c in schema_editor.connection.introspection.get_table_description(cursor, actual_table)
+            }
+            old_col = cols.get('ovoid_size_mm')
+            new_col = cols.get('legacy_ovoid_size_mm')
+            if old_col and new_col:
+                cursor.execute(
+                    f"UPDATE {qn(actual_table)} "
+                    f"SET {qn(new_col)} = {qn(old_col)} "
+                    f"WHERE {qn(old_col)} IS NOT NULL AND {qn(new_col)} IS NULL"
+                )
 
     # 2. Measurement Definitions
     defs_data = [

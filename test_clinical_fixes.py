@@ -47,6 +47,8 @@ def run_tests():
 
     # 3. Test Baseline Encounter Default Date
     enc_type_base = EncounterType.objects.filter(encounter_type_name__icontains='Baseline').first() or EncounterType.objects.first()
+    if not enc_type_base:
+        enc_type_base = EncounterType.objects.create(encounter_type_id=1, encounter_type_name="Baseline")
     enc = Encounter(patient=test_pt, encounter_type=enc_type_base, entered_by="admin")
     enc.encounter_date = test_pt.date_of_registration
     enc.save()
@@ -109,4 +111,6 @@ def run_tests():
     print("=" * 60)
 
 if __name__ == '__main__':
-    run_tests()
+    from core.isolated_test_env import isolated_test_database
+    with isolated_test_database():
+        run_tests()

@@ -7,10 +7,13 @@ from datetime import date
 
 from patients.models import Patient
 from core.models import AuditLog
+from core.permissions import can_view_patients, can_enter_clinical, can_delete_records, can_view_reports
+from core.validation import parse_tristate_bool, parse_float_field
+from core.audit import snapshot_fields, log_field_changes
 from clinical.models import (
     ClinicalHistory, Diagnosis, Encounter, EncounterType, ECOGScore,
     PrimarySite, Histology, Grade, StagingSystem, BasisOfDiagnosis,
-    SVGRegion, ClinicalSVGFinding
+    SVGRegion, ClinicalSVGFinding, SurgeryRecord
 )
 
 def _parse_two_digit_int(raw_val, label):
@@ -32,10 +35,16 @@ def _parse_two_digit_int(raw_val, label):
 @login_required
 def history_detail_view(request, mr_no):
     """Replicates frmHistory - Medical, surgical, comorbidities and habits history."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    if not can_view_patients(request.user):
+        messages.error(request, "Permission denied.")
+        return redirect('dashboard')
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     history = patient.histories.filter(soft_deleted=False).first()
 
     if request.method == 'POST':
+        if not can_enter_clinical(request.user):
+            messages.error(request, "Permission denied: Your role does not allow entering or editing clinical history.")
+            return redirect('patient_dashboard', mr_no=mr_no)
         if not history:
             history = ClinicalHistory(patient=patient, entered_by=request.user.username)
 
@@ -61,6 +70,15 @@ def history_detail_view(request, mr_no):
                 'posted_lmp': request.POST.get('lmp_date', ''),
             })
 
+        tracked_hist = [
+            'snapshot_date', 'lmp_date', 'gravida', 'para', 'live_births', 'abortions',
+            'hypertension', 'hypothyroidism', 'seizures', 'diabetic', 'comorbidity_others',
+            'smoking', 'alcohol', 'tobacco_chewing', 'habits_others',
+            'bleeding_pv', 'water_discharge_pv', 'dyspareunia', 'loin_pain',
+            'prior_radiation', 'previous_surgery',
+        ]
+        old_hist_snap = snapshot_fields(history, tracked_hist)
+
         history.gravida = g_val
         history.para = p_val
         history.live_births = l_val
@@ -69,43 +87,45 @@ def history_detail_view(request, mr_no):
         history.hpi = request.POST.get('hpi', '')
         history.past_med_surg = request.POST.get('past_med_surg', '')
 
-        # Comorbidities
-        history.hypertension = bool(request.POST.get('hypertension'))
-        history.hypothyroidism = bool(request.POST.get('hypothyroidism'))
-        history.seizures = bool(request.POST.get('seizures'))
-        history.diabetic = bool(request.POST.get('diabetic'))
-        history.comorbidity_others = bool(request.POST.get('comorbidity_others'))
+        # Comorbidities (tri-state Yes/No/Not Recorded)
+        history.hypertension = parse_tristate_bool(request.POST.get('hypertension'))
+        history.hypothyroidism = parse_tristate_bool(request.POST.get('hypothyroidism'))
+        history.seizures = parse_tristate_bool(request.POST.get('seizures'))
+        history.diabetic = parse_tristate_bool(request.POST.get('diabetic'))
+        history.comorbidity_others = parse_tristate_bool(request.POST.get('comorbidity_others'))
         history.comorbidity_notes = request.POST.get('comorbidity_notes', '')
 
-        # Habits
-        history.smoking = bool(request.POST.get('smoking'))
-        history.alcohol = bool(request.POST.get('alcohol'))
-        history.tobacco_chewing = bool(request.POST.get('tobacco_chewing'))
-        history.habits_others = bool(request.POST.get('habits_others'))
+        # Habits (tri-state Yes/No/Not Recorded)
+        history.smoking = parse_tristate_bool(request.POST.get('smoking'))
+        history.alcohol = parse_tristate_bool(request.POST.get('alcohol'))
+        history.tobacco_chewing = parse_tristate_bool(request.POST.get('tobacco_chewing'))
+        history.habits_others = parse_tristate_bool(request.POST.get('habits_others'))
         history.habits_notes = request.POST.get('habits_notes', '')
 
-        # Presenting Symptoms
-        history.bleeding_pv = bool(request.POST.get('bleeding_pv'))
-        history.water_discharge_pv = bool(request.POST.get('water_discharge_pv'))
-        history.dyspareunia = bool(request.POST.get('dyspareunia'))
-        history.loin_pain = bool(request.POST.get('loin_pain'))
+        # Presenting Symptoms (tri-state Yes/No/Not Recorded)
+        history.bleeding_pv = parse_tristate_bool(request.POST.get('bleeding_pv'))
+        history.water_discharge_pv = parse_tristate_bool(request.POST.get('water_discharge_pv'))
+        history.dyspareunia = parse_tristate_bool(request.POST.get('dyspareunia'))
+        history.loin_pain = parse_tristate_bool(request.POST.get('loin_pain'))
 
-        # Prior Treatments
-        history.prior_radiation = bool(request.POST.get('prior_radiation'))
+        # Prior Treatments (tri-state Yes/No/Not Recorded)
+        history.prior_radiation = parse_tristate_bool(request.POST.get('prior_radiation'))
         history.prior_radiation_details = request.POST.get('prior_radiation_details', '')
-        history.previous_surgery = bool(request.POST.get('previous_surgery'))
+        history.previous_surgery = parse_tristate_bool(request.POST.get('previous_surgery'))
         history.previous_surgery_details = request.POST.get('previous_surgery_details', '')
 
         history.last_modified_by = request.user.username
         history.save()
 
-        AuditLog.objects.create(
-            username=request.user.username,
-            full_name=request.user.first_name,
-            action="UPDATE" if history.history_id else "INSERT",
-            table_affected="tblHistory",
-            record_ref=f"{patient.mr_no}-Hist#{history.history_id}",
-            notes="Saved clinical history record"
+        log_field_changes(
+            request.user,
+            'tblHistory',
+            f"{patient.mr_no}-Hist#{history.history_id}",
+            old_hist_snap,
+            history,
+            tracked_hist,
+            action="UPDATE" if old_hist_snap else "INSERT",
+            notes="Saved clinical history record",
         )
 
         messages.success(request, f"Clinical history for {patient.pt_name} saved successfully.")
@@ -143,7 +163,7 @@ def diagnosis_detail_view(request, mr_no, diagnosis_id=None):
     Supports multiple diagnoses per patient, with histologic type and grade auto-populated
     from pathology and molecular investigation reports.
     """
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     all_diagnoses = patient.diagnoses.filter(soft_deleted=False).order_by('-is_current', 'diagnosis_sequence', '-date_of_diagnosis')
 
     is_new = (request.GET.get('action') == 'new')
@@ -245,12 +265,24 @@ def diagnosis_detail_view(request, mr_no, diagnosis_id=None):
                     })
 
     if request.method == 'POST':
+        if not can_enter_clinical(request.user):
+            messages.error(request, "Permission denied: Your role does not allow entering or editing diagnosis records.")
+            return redirect('patient_dashboard', mr_no=mr_no)
         diag_id_post = request.POST.get('diagnosis_id')
         if diag_id_post:
             diagnosis = get_object_or_404(Diagnosis, pk=diag_id_post, patient=patient)
         elif not diagnosis or is_new:
             next_seq = all_diagnoses.count() + 1
             diagnosis = Diagnosis(patient=patient, diagnosis_sequence=next_seq, entered_by=request.user.username)
+
+        had_diag_pk = bool(diagnosis.pk)
+        tracked_diag = [
+            'date_of_diagnosis', 'primary_site_id', 'diagnosis_description',
+            'histology_id', 'histology_other', 'grade_id', 'basis_id',
+            'staging_system_id', 'stage_text', 't_status', 'n_status', 'm_status',
+            'laterality', 'is_current',
+        ]
+        old_diag_snap = snapshot_fields(diagnosis, tracked_diag)
 
         diagnosis.date_of_diagnosis = request.POST.get('date_of_diagnosis') or date.today()
         diagnosis.primary_site_id = request.POST.get('primary_site_id') or None
@@ -346,13 +378,15 @@ def diagnosis_detail_view(request, mr_no, diagnosis_id=None):
 
         diagnosis.save()
 
-        AuditLog.objects.create(
-            username=request.user.username,
-            full_name=request.user.first_name,
-            action="UPDATE" if diagnosis.diagnosis_id else "INSERT",
-            table_affected="tblDiagnosis",
-            record_ref=f"{patient.mr_no}-Diag#{diagnosis.diagnosis_id}",
-            notes=f"Saved diagnosis: {diagnosis.diagnosis_description or diagnosis.primary_site} ({diagnosis.stage_text})"
+        log_field_changes(
+            request.user,
+            'tblDiagnosis',
+            f"{patient.mr_no}-Diag#{diagnosis.diagnosis_id}",
+            old_diag_snap,
+            diagnosis,
+            tracked_diag,
+            action="UPDATE" if had_diag_pk else "INSERT",
+            notes=f"Saved diagnosis: {diagnosis.diagnosis_description or diagnosis.primary_site} ({diagnosis.stage_text})",
         )
 
         messages.success(request, f"Diagnosis for {patient.pt_name} saved successfully.")
@@ -391,7 +425,10 @@ def diagnosis_detail_view(request, mr_no, diagnosis_id=None):
 @login_required
 def diagnosis_delete_view(request, mr_no, diagnosis_id):
     """Deletes (soft delete) a diagnosis record."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    if not can_delete_records(request.user):
+        messages.error(request, "Permission denied: Record deletion privileges required.")
+        return redirect('diagnosis_detail', mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     diag = get_object_or_404(Diagnosis, pk=diagnosis_id, patient=patient)
     was_primary = diag.is_current
     diag.soft_deleted = True
@@ -418,7 +455,10 @@ def diagnosis_delete_view(request, mr_no, diagnosis_id):
 @login_required
 def diagnosis_set_primary_view(request, mr_no, diagnosis_id):
     """Sets the chosen diagnosis as the patient's primary diagnosis."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    if not can_enter_clinical(request.user):
+        messages.error(request, "Permission denied: Clinical entry privileges required.")
+        return redirect('diagnosis_detail', mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     patient.diagnoses.exclude(pk=diagnosis_id).update(is_current=False)
     diag = get_object_or_404(Diagnosis, pk=diagnosis_id, patient=patient)
     diag.is_current = True
@@ -478,7 +518,7 @@ def get_patient_latest_weight(patient, current_encounter=None):
 @login_required
 def examination_detail_view(request, mr_no, enc_type='baseline'):
     """Replicates frmEncounter / frmExamination - Physical and pelvic exam."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
 
     # Determine encounter type
     enc_type_lower = enc_type.lower()
@@ -515,6 +555,16 @@ def examination_detail_view(request, mr_no, enc_type='baseline'):
     latest_history = patient.histories.filter(soft_deleted=False).order_by('-snapshot_date', '-history_id').first()
 
     if request.method == 'POST':
+        if not can_enter_clinical(request.user):
+            messages.error(request, "Permission denied: Your role does not allow entering or editing clinical examinations.")
+            return redirect('patient_dashboard', mr_no=mr_no)
+        tracked_enc = [
+            'encounter_date', 'height', 'weight', 'ecog_id',
+            'parametrial_invasion', 'para_left', 'para_right',
+            'rectal_invasion', 'vaginal_invasion', 'vaginal_extent', 'bladder_invasion',
+            'tumour_size_cm', 'tumour_size_2_cm', 'tumour_size_3_cm', 'tandem_length_cm',
+        ]
+        old_enc_snap = snapshot_fields(encounter, tracked_enc)
         if not encounter:
             encounter = Encounter(
                 patient=patient,
@@ -555,36 +605,38 @@ def examination_detail_view(request, mr_no, enc_type='baseline'):
         encounter.presenting_complaints = request.POST.get('presenting_complaints', '')
         encounter.examination_findings = request.POST.get('examination_findings', '')
 
-        # Pelvic Examination
-        encounter.parametrial_invasion = request.POST.get('parametrial_invasion') in ['1', 'yes', 'true', True]
-        if encounter.parametrial_invasion:
+        # Pelvic Examination (tri-state: True / False / None=Not Recorded)
+        encounter.parametrial_invasion = parse_tristate_bool(request.POST.get('parametrial_invasion'))
+        if encounter.parametrial_invasion is True:
             encounter.para_left = bool(request.POST.get('para_left'))
             encounter.para_right = bool(request.POST.get('para_right'))
-            encounter.para_extent_left_cm = float(request.POST.get('para_extent_left_cm')) if request.POST.get('para_extent_left_cm') else None
-            encounter.para_extent_right_cm = float(request.POST.get('para_extent_right_cm')) if request.POST.get('para_extent_right_cm') else None
-        else:
+            encounter.para_extent_left_cm, _ = parse_float_field(request.POST.get('para_extent_left_cm'), 'Left Parametrium (cm)', min_val=0.0, max_val=20.0)
+            encounter.para_extent_right_cm, _ = parse_float_field(request.POST.get('para_extent_right_cm'), 'Right Parametrium (cm)', min_val=0.0, max_val=20.0)
+        elif encounter.parametrial_invasion is False:
             encounter.para_left = False
             encounter.para_right = False
             encounter.para_extent_left_cm = None
             encounter.para_extent_right_cm = None
+        else:
+            encounter.para_left = None
+            encounter.para_right = None
+            encounter.para_extent_left_cm = None
+            encounter.para_extent_right_cm = None
 
-        encounter.rectal_invasion = request.POST.get('rectal_invasion') in ['1', 'yes', 'true', True]
-        encounter.vaginal_invasion = request.POST.get('vaginal_invasion') in ['1', 'yes', 'true', True]
-        if encounter.vaginal_invasion:
+        encounter.rectal_invasion = parse_tristate_bool(request.POST.get('rectal_invasion'))
+        encounter.vaginal_invasion = parse_tristate_bool(request.POST.get('vaginal_invasion'))
+        if encounter.vaginal_invasion is True:
             encounter.vaginal_extent = (request.POST.get('vaginal_extent') or '').strip() or None
             dist_raw = (request.POST.get('vaginal_distal_introitus_cm') or '').strip()
-            try:
-                encounter.vaginal_distal_introitus_cm = float(dist_raw) if dist_raw else None
-            except (ValueError, TypeError):
-                encounter.vaginal_distal_introitus_cm = None
+            encounter.vaginal_distal_introitus_cm, _ = parse_float_field(dist_raw, 'Vaginal Distal Introitus (cm)', min_val=0.0, max_val=20.0)
         else:
             encounter.vaginal_extent = None
             encounter.vaginal_distal_introitus_cm = None
-        encounter.bladder_invasion = request.POST.get('bladder_invasion') in ['1', 'yes', 'true', True]
+        encounter.bladder_invasion = parse_tristate_bool(request.POST.get('bladder_invasion'))
 
-        encounter.tumour_size_cm = float(request.POST.get('tumour_size_cm')) if request.POST.get('tumour_size_cm') else None
-        encounter.tumour_size_2_cm = float(request.POST.get('tumour_size_2_cm')) if request.POST.get('tumour_size_2_cm') else None
-        encounter.tumour_size_3_cm = float(request.POST.get('tumour_size_3_cm')) if request.POST.get('tumour_size_3_cm') else None
+        encounter.tumour_size_cm, _ = parse_float_field(request.POST.get('tumour_size_cm'), 'Tumour Size D1 (cm)', min_val=0.0, max_val=30.0)
+        encounter.tumour_size_2_cm, _ = parse_float_field(request.POST.get('tumour_size_2_cm'), 'Tumour Size D2 (cm)', min_val=0.0, max_val=30.0)
+        encounter.tumour_size_3_cm, _ = parse_float_field(request.POST.get('tumour_size_3_cm'), 'Tumour Size D3 (cm)', min_val=0.0, max_val=30.0)
 
         # Pre-Brachy Uterine Sounding validation (mandatory, 0 allowed for unable to sound)
         if enc_slug == 'pre-brachy' or 'brachy' in enc_type_lower:
@@ -633,13 +685,15 @@ def examination_detail_view(request, mr_no, enc_type='baseline'):
         if bool(request.POST.get('auto_populate_svg')) or not encounter.svg_findings.exists():
             auto_populate_svg_from_encounter(encounter, user_username=request.user.username, force_overwrite=bool(request.POST.get('auto_populate_svg')))
 
-        AuditLog.objects.create(
-            username=request.user.username,
-            full_name=request.user.first_name,
-            action="UPDATE" if encounter.clinical_id else "INSERT",
-            table_affected="tblEncounter",
-            record_ref=f"{patient.mr_no}-Enc#{encounter.clinical_id}",
-            notes=f"Saved examination ({encounter_type_obj.encounter_type_name})"
+        log_field_changes(
+            request.user,
+            'tblEncounter',
+            f"{patient.mr_no}-Enc#{encounter.clinical_id}",
+            old_enc_snap,
+            encounter,
+            tracked_enc,
+            action="UPDATE" if old_enc_snap else "INSERT",
+            notes=f"Saved examination ({encounter_type_obj.encounter_type_name})",
         )
 
         messages.success(request, f"{encounter_type_obj.encounter_type_name} examination for {patient.pt_name} saved.")
@@ -740,6 +794,8 @@ def save_diagram_findings_view(request, encounter_id):
     patient = encounter.patient
 
     if request.method == 'POST':
+        if not can_enter_clinical(request.user):
+            return JsonResponse({'status': 'error', 'message': 'Permission denied: Clinical entry privileges required.'}, status=403)
         marked_regions_str = request.POST.get('marked_regions', '').strip()
         marked_codes = list(dict.fromkeys(c.strip() for c in marked_regions_str.split(',') if c.strip()))
 
@@ -810,6 +866,9 @@ def save_diagram_findings_view(request, encounter_id):
 def auto_populate_svg_view(request, encounter_id):
     """Explicitly auto-populates the SVG anatomical diagram from the encounter's examination findings."""
     encounter = get_object_or_404(Encounter, clinical_id=encounter_id)
+    if not can_enter_clinical(request.user):
+        messages.error(request, "Permission denied: Clinical entry privileges required.")
+        return redirect('ibs_diagram', encounter_id=encounter_id)
     from clinical.svg_generator import auto_populate_svg_from_encounter
     codes = auto_populate_svg_from_encounter(encounter, user_username=request.user.username, force_overwrite=True)
     messages.success(request, f"Successfully auto-populated {len(codes)} anatomical pelvic zone(s) on the IBS diagram from examination findings.")
@@ -853,6 +912,9 @@ def auto_populate_previous_diagram_view(request, encounter_id):
     If no previous encounter or no previous findings recorded (e.g. outside EBRT / brachy-only):
         Displays message 'No previous findings recorded'.
     """
+    if not can_enter_clinical(request.user):
+        messages.error(request, "Permission denied: Clinical entry privileges required.")
+        return redirect('ibs_diagram', encounter_id=encounter_id)
     encounter = get_object_or_404(Encounter, clinical_id=encounter_id)
     patient = encounter.patient
     current_type_name = encounter.encounter_type.encounter_type_name.lower() if encounter.encounter_type else ""
@@ -997,8 +1059,11 @@ def auto_populate_previous_diagram_view(request, encounter_id):
 @login_required
 def examination_pdf_view(request, mr_no, enc_type='baseline'):
     """Generates and serves A4 PDF report of Clinical Examination, Populated IBS Diagrams and Chronological Imaging."""
+    if not can_view_reports(request.user):
+        messages.error(request, "Permission denied: Your role does not allow generating reports.")
+        return redirect('patient_dashboard', mr_no=mr_no)
     from django.http import HttpResponse
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
 
     from clinical.pdf_examination import build_examination_investigation_pdf
     buf = build_examination_investigation_pdf(patient)
@@ -1006,3 +1071,108 @@ def examination_pdf_view(request, mr_no, enc_type='baseline'):
     filename = f"Examination_Imaging_Report_{patient.mr_no}.pdf"
     response['Content-Disposition'] = f'inline; filename="{filename}"'
     return response
+
+
+@login_required
+def surgery_detail_view(request, mr_no, surgery_id=None):
+    """Add or edit Definitive Oncology Surgery & Structured Surgical Pathology."""
+    if not can_view_patients(request.user):
+        messages.error(request, "Permission denied.")
+        return redirect('dashboard')
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
+    surgeries = patient.surgeries.filter(soft_deleted=False).order_by('-surgery_date', '-surgery_id')
+    surgery = get_object_or_404(SurgeryRecord, surgery_id=surgery_id, patient=patient) if surgery_id else None
+
+    if request.method == 'POST':
+        if not can_enter_clinical(request.user):
+            messages.error(request, "Permission denied: Clinical entry privileges required.")
+            return redirect('patient_dashboard', mr_no=mr_no)
+        from core.validation import parse_int_field
+        from datetime import datetime
+        proc_name = (request.POST.get('procedure_name') or '').strip()
+        if not proc_name:
+            messages.error(request, "Validation Failed: Surgical procedure name is required.")
+            return redirect('surgery_detail', mr_no=mr_no)
+
+        s_date_raw = (request.POST.get('surgery_date') or '').strip()
+        s_date = None
+        if s_date_raw:
+            try:
+                s_date = datetime.strptime(s_date_raw, '%Y-%m-%d').date()
+                if s_date > date.today():
+                    messages.error(request, "Validation Failed: Surgery Date cannot be in the future.")
+                    return redirect('surgery_detail', mr_no=mr_no)
+            except ValueError:
+                messages.error(request, "Validation Failed: Surgery Date must be YYYY-MM-DD.")
+                return redirect('surgery_detail', mr_no=mr_no)
+
+        n_exam, err_ne = parse_int_field(request.POST.get('nodes_examined'), 'Nodes Examined', min_val=0, max_val=200)
+        n_pos, err_np = parse_int_field(request.POST.get('nodes_positive'), 'Positive Nodes', min_val=0, max_val=200)
+        if err_ne or err_np:
+            messages.error(request, f"Validation Failed: {err_ne or err_np}")
+            return redirect('surgery_detail', mr_no=mr_no)
+        if n_exam is not None and n_pos is not None and n_pos > n_exam:
+            messages.error(request, "Validation Failed: Positive nodes cannot exceed examined nodes.")
+            return redirect('surgery_detail', mr_no=mr_no)
+
+        if not surgery:
+            surgery = SurgeryRecord(patient=patient, entered_by=request.user.username)
+        tracked_s = [
+            'surgery_date', 'procedure_name', 'surgical_intent', 'lvsi',
+            'margin_status', 'myometrial_invasion', 'nodes_examined',
+            'nodes_positive', 'nodal_status', 'parametrial_involvement_path',
+        ]
+        old_snap = snapshot_fields(surgery, tracked_s)
+        surgery.surgery_date = s_date
+        surgery.procedure_name = proc_name
+        surgery.surgical_intent = (request.POST.get('surgical_intent') or '').strip() or None
+        surgery.lvsi = parse_tristate_bool(request.POST.get('lvsi'))
+        surgery.margin_status = (request.POST.get('margin_status') or '').strip() or None
+        surgery.myometrial_invasion = (request.POST.get('myometrial_invasion') or '').strip() or None
+        surgery.nodes_examined = n_exam
+        surgery.nodes_positive = n_pos
+        surgery.nodal_status = (request.POST.get('nodal_status') or '').strip() or None
+        surgery.parametrial_involvement_path = parse_tristate_bool(request.POST.get('parametrial_involvement_path'))
+        surgery.pathology_notes = request.POST.get('pathology_notes', '')
+        surgery.last_modified_by = request.user.username
+        surgery.save()
+
+        log_field_changes(
+            request.user, 'tblSurgeryRecord', f"{patient.mr_no}-Surg#{surgery.surgery_id}",
+            old_snap, surgery, tracked_s, action="UPDATE" if surgery_id else "INSERT",
+            notes=f"Saved surgery record: {surgery.procedure_name}",
+        )
+        messages.success(request, f"Surgery record '{surgery.procedure_name}' saved.")
+        if 'save_patient_dashboard' in request.POST:
+            return redirect('patient_dashboard', mr_no=patient.mr_no)
+        return redirect('surgery_detail', mr_no=patient.mr_no)
+
+    return render(request, 'clinical/surgery_form.html', {
+        'patient': patient,
+        'surgery': surgery,
+        'surgeries': surgeries,
+        'intent_choices': SurgeryRecord.SURGICAL_INTENT_CHOICES,
+        'margin_choices': SurgeryRecord.MARGIN_STATUS_CHOICES,
+        'myo_choices': SurgeryRecord.MYOMETRIAL_INVASION_CHOICES,
+        'nodal_choices': SurgeryRecord.NODAL_STATUS_CHOICES,
+    })
+
+
+@login_required
+def surgery_delete_view(request, mr_no, surgery_id):
+    if not can_delete_records(request.user):
+        messages.error(request, "Permission denied: Record deletion privileges required.")
+        return redirect('surgery_detail', mr_no=mr_no)
+    if request.method == 'POST':
+        patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
+        surgery = get_object_or_404(SurgeryRecord, surgery_id=surgery_id, patient=patient)
+        surgery.soft_deleted = True
+        surgery.save(update_fields=['soft_deleted'])
+        AuditLog.objects.create(
+            username=request.user.username, full_name=request.user.first_name,
+            action='DELETE', table_affected='tblSurgeryRecord',
+            record_ref=f"{patient.mr_no}-Surg#{surgery.surgery_id}",
+            notes=f"Soft-deleted surgery: {surgery.procedure_name}",
+        )
+        messages.success(request, "Surgery record removed.")
+    return redirect('surgery_detail', mr_no=mr_no)

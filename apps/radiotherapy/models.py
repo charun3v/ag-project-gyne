@@ -643,12 +643,14 @@ class BrachyFraction(models.Model):
     bladder_point_dose_gy = models.FloatField(null=True, blank=True, db_column='Bladder_Point_Dose_Gy')
     rectum_point_dose_gy = models.FloatField(null=True, blank=True, db_column='Rectum_Point_Dose_Gy')
     
-    # Target Coverage (Gy)
+    # Target Coverage (Gy) & Physical Reference Metrics
     hrctv_d90_gy = models.FloatField(null=True, blank=True, db_column='HRCTV_D90_Gy')
     hrctv_d98_gy = models.FloatField(null=True, blank=True, db_column='HRCTV_D98_Gy')
     irctv_d90_gy = models.FloatField(null=True, blank=True, db_column='IRCTV_D90_Gy')
     irctv_d98_gy = models.FloatField(null=True, blank=True, db_column='IRCTV_D98_Gy')
     gtv_d98_gy = models.FloatField(null=True, blank=True, db_column='GTV_D98_Gy')
+    point_a_dose_gy = models.FloatField(null=True, blank=True, db_column='PointA_Dose_Gy', help_text="Manchester Point A dose (Gy)")
+    trak_gy_m2 = models.FloatField(null=True, blank=True, db_column='TRAK_Gy_m2', help_text="Total Reference Air Kerma (Gy·m²)")
     
     # Volumes (cc)
     volume_hrctv_cc = models.FloatField(null=True, blank=True, db_column='Volume_HRCTV_cc')

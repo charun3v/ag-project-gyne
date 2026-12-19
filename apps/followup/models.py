@@ -124,6 +124,23 @@ class FollowUpStatus(models.Model):
     date_of_death = models.DateField(null=True, blank=True, db_column='Date_Of_Death')
     cause_of_death = models.ForeignKey(CauseOfDeath, on_delete=models.SET_NULL, null=True, blank=True, db_column='CauseOfDeathID')
     
+    # Structured CTCAE v5 Toxicity Grading (0-5)
+    CTCAE_GRADE_CHOICES = [
+        (0, 'Grade 0 (None)'),
+        (1, 'Grade 1 (Mild)'),
+        (2, 'Grade 2 (Moderate)'),
+        (3, 'Grade 3 (Severe)'),
+        (4, 'Grade 4 (Life-threatening)'),
+        (5, 'Grade 5 (Death)'),
+    ]
+    ctcae_gi_grade = models.PositiveSmallIntegerField(null=True, blank=True, choices=CTCAE_GRADE_CHOICES, db_column='CTCAE_GI_Grade')
+    ctcae_gu_grade = models.PositiveSmallIntegerField(null=True, blank=True, choices=CTCAE_GRADE_CHOICES, db_column='CTCAE_GU_Grade')
+    ctcae_vaginal_grade = models.PositiveSmallIntegerField(null=True, blank=True, choices=CTCAE_GRADE_CHOICES, db_column='CTCAE_Vaginal_Grade')
+    ctcae_hematologic_grade = models.PositiveSmallIntegerField(null=True, blank=True, choices=CTCAE_GRADE_CHOICES, db_column='CTCAE_Hematologic_Grade')
+    ctcae_neuropathy_grade = models.PositiveSmallIntegerField(null=True, blank=True, choices=CTCAE_GRADE_CHOICES, db_column='CTCAE_Neuropathy_Grade')
+    ctcae_other_grade = models.PositiveSmallIntegerField(null=True, blank=True, choices=CTCAE_GRADE_CHOICES, db_column='CTCAE_Other_Grade')
+    ctcae_notes = models.TextField(blank=True, null=True, db_column='CTCAE_Notes')
+
     performance_notes = models.TextField(blank=True, null=True, db_column='Performance_Notes')
     next_fu_date = models.DateField(null=True, blank=True, db_column='Next_FU_Date')
     next_fu_notes = models.CharField(max_length=255, blank=True, null=True, db_column='Next_FU_Notes')

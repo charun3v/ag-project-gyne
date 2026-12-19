@@ -6,6 +6,7 @@ from datetime import datetime, date
 
 from patients.models import Patient
 from core.models import AuditLog
+from core.permissions import can_view_patients, can_enter_treatment
 from radiotherapy.models import EBRTCourse, BrachyCourse
 from systemic.models import (
     ConcurrentChemoCourse, ConcurrentChemoCycle, ConcurrentChemoDrug,
@@ -139,7 +140,10 @@ def validate_adjuvant_cycle_date(course, cycle_date):
 @login_required
 def systemic_hub_view(request, mr_no):
     """Central Systemic Chemotherapy Hub replicating frmSystemic with Concurrent, NACT and Adjuvant tabs."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    if not can_view_patients(request.user):
+        messages.error(request, "Permission denied.")
+        return redirect('dashboard')
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
 
     concurrent_courses = patient.concurrent_chemo_courses.filter(soft_deleted=False).prefetch_related('cycles__drugs__chemo_agent')
     nact_courses = patient.nact_courses.filter(soft_deleted=False).prefetch_related('cycles__drugs__chemo_agent')
@@ -167,7 +171,7 @@ def nact_form_view(request, mr_no, course_id=None):
     Hierarchy: tblNACTCourse -> tblNACTCycles -> tblNACTDrugs.
     Includes forward linking to EBRT/Brachy, cycle count validations, inline drug grid.
     """
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(NACTCourse, nact_course_id=course_id, patient=patient) if course_id else None
 
     regimens = ChemoRegimen.objects.filter(is_active=True)
@@ -180,6 +184,9 @@ def nact_form_view(request, mr_no, course_id=None):
     routes = ChemoRoute.objects.filter(is_active=True)
 
     if request.method == 'POST':
+        if not can_enter_treatment(request.user):
+            messages.error(request, "Permission denied: Treatment entry privileges required.")
+            return redirect('systemic_hub', mr_no=patient.mr_no)
         if course and course.approval_locked:
             messages.error(request, "This record is formally approved and locked against routine modifications.")
             return redirect('nact_edit', mr_no=patient.mr_no, course_id=course.nact_course_id)
@@ -341,8 +348,11 @@ def nact_cycle_add_view(request, mr_no, course_id):
     """
     if request.method != 'POST':
         return redirect('nact_edit', mr_no=mr_no, course_id=course_id)
+    if not can_enter_treatment(request.user):
+        messages.error(request, "Permission denied: Treatment entry privileges required.")
+        return redirect('systemic_hub', mr_no=mr_no)
 
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(NACTCourse, nact_course_id=course_id, patient=patient)
 
     if course.approval_locked:
@@ -411,8 +421,11 @@ def nact_cycle_edit_view(request, mr_no, course_id, cycle_id):
     """
     if request.method != 'POST':
         return redirect('nact_edit', mr_no=mr_no, course_id=course_id)
+    if not can_enter_treatment(request.user):
+        messages.error(request, "Permission denied: Treatment entry privileges required.")
+        return redirect('systemic_hub', mr_no=mr_no)
 
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(NACTCourse, nact_course_id=course_id, patient=patient)
     cycle = get_object_or_404(NACTCycle, nact_cycle_id=cycle_id, course=course)
 
@@ -452,8 +465,11 @@ def nact_copy_previous_cycle_view(request, mr_no, course_id, cycle_id):
     """
     if request.method != 'POST':
         return redirect('nact_edit', mr_no=mr_no, course_id=course_id)
+    if not can_enter_treatment(request.user):
+        messages.error(request, "Permission denied: Treatment entry privileges required.")
+        return redirect('systemic_hub', mr_no=mr_no)
 
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(NACTCourse, nact_course_id=course_id, patient=patient)
     cycle = get_object_or_404(NACTCycle, nact_cycle_id=cycle_id, course=course)
 
@@ -489,8 +505,11 @@ def nact_drug_save_view(request, mr_no, course_id, cycle_id, drug_id=None):
     """Adds or updates a drug row in a NACT cycle."""
     if request.method != 'POST':
         return redirect('nact_edit', mr_no=mr_no, course_id=course_id)
+    if not can_enter_treatment(request.user):
+        messages.error(request, "Permission denied: Treatment entry privileges required.")
+        return redirect('systemic_hub', mr_no=mr_no)
 
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(NACTCourse, nact_course_id=course_id, patient=patient)
     cycle = get_object_or_404(NACTCycle, nact_cycle_id=cycle_id, course=course)
 
@@ -544,8 +563,11 @@ def nact_drug_delete_view(request, mr_no, course_id, cycle_id, drug_id):
     """Deletes a drug administration row from a NACT cycle."""
     if request.method != 'POST':
         return redirect('nact_edit', mr_no=mr_no, course_id=course_id)
+    if not can_enter_treatment(request.user):
+        messages.error(request, "Permission denied: Treatment entry privileges required.")
+        return redirect('systemic_hub', mr_no=mr_no)
 
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(NACTCourse, nact_course_id=course_id, patient=patient)
     cycle = get_object_or_404(NACTCycle, nact_cycle_id=cycle_id, course=course)
     drug = get_object_or_404(NACTDrug, nact_drug_id=drug_id, cycle=cycle)
@@ -564,8 +586,11 @@ def nact_cycle_delete_view(request, mr_no, course_id, cycle_id):
     """Deletes a NACT cycle."""
     if request.method != 'POST':
         return redirect('nact_edit', mr_no=mr_no, course_id=course_id)
+    if not can_enter_treatment(request.user):
+        messages.error(request, "Permission denied: Treatment entry privileges required.")
+        return redirect('systemic_hub', mr_no=mr_no)
 
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(NACTCourse, nact_course_id=course_id, patient=patient)
     cycle = get_object_or_404(NACTCycle, nact_cycle_id=cycle_id, course=course)
 
@@ -590,7 +615,7 @@ def adjuvant_form_view(request, mr_no, course_id=None):
     Hierarchy: tblAdjuvantCourse -> tblAdjuvantCycles -> tblAdjuvantDrugs.
     Links backward to prior EBRT and/or Brachytherapy with completion date boundary validations.
     """
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(AdjuvantChemoCourse, adjuvant_course_id=course_id, patient=patient) if course_id else None
 
     statuses = NACTStatus.objects.filter(is_active=True)
@@ -601,6 +626,9 @@ def adjuvant_form_view(request, mr_no, course_id=None):
     routes = ChemoRoute.objects.filter(is_active=True)
 
     if request.method == 'POST':
+        if not can_enter_treatment(request.user):
+            messages.error(request, "Permission denied: Treatment entry privileges required.")
+            return redirect('systemic_hub', mr_no=patient.mr_no)
         if course and course.approval_locked:
             messages.error(request, "This record is formally approved and locked against routine modifications.")
             return redirect('adjuvant_edit', mr_no=patient.mr_no, course_id=course.adjuvant_course_id)
@@ -701,8 +729,11 @@ def adjuvant_cycle_add_view(request, mr_no, course_id):
     """
     if request.method != 'POST':
         return redirect('adjuvant_edit', mr_no=mr_no, course_id=course_id)
+    if not can_enter_treatment(request.user):
+        messages.error(request, "Permission denied: Treatment entry privileges required.")
+        return redirect('systemic_hub', mr_no=mr_no)
 
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(AdjuvantChemoCourse, adjuvant_course_id=course_id, patient=patient)
 
     if course.approval_locked:
@@ -753,8 +784,11 @@ def adjuvant_cycle_edit_view(request, mr_no, course_id, cycle_id):
     """
     if request.method != 'POST':
         return redirect('adjuvant_edit', mr_no=mr_no, course_id=course_id)
+    if not can_enter_treatment(request.user):
+        messages.error(request, "Permission denied: Treatment entry privileges required.")
+        return redirect('systemic_hub', mr_no=mr_no)
 
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(AdjuvantChemoCourse, adjuvant_course_id=course_id, patient=patient)
     cycle = get_object_or_404(AdjuvantChemoCycle, adjuvant_cycle_id=cycle_id, course=course)
 
@@ -791,8 +825,11 @@ def adjuvant_copy_previous_cycle_view(request, mr_no, course_id, cycle_id):
     """Copies previous cycle regimen into the selected cycle."""
     if request.method != 'POST':
         return redirect('adjuvant_edit', mr_no=mr_no, course_id=course_id)
+    if not can_enter_treatment(request.user):
+        messages.error(request, "Permission denied: Treatment entry privileges required.")
+        return redirect('systemic_hub', mr_no=mr_no)
 
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(AdjuvantChemoCourse, adjuvant_course_id=course_id, patient=patient)
     cycle = get_object_or_404(AdjuvantChemoCycle, adjuvant_cycle_id=cycle_id, course=course)
 
@@ -828,8 +865,11 @@ def adjuvant_drug_save_view(request, mr_no, course_id, cycle_id, drug_id=None):
     """Adds or updates a drug row in an Adjuvant Chemotherapy cycle."""
     if request.method != 'POST':
         return redirect('adjuvant_edit', mr_no=mr_no, course_id=course_id)
+    if not can_enter_treatment(request.user):
+        messages.error(request, "Permission denied: Treatment entry privileges required.")
+        return redirect('systemic_hub', mr_no=mr_no)
 
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(AdjuvantChemoCourse, adjuvant_course_id=course_id, patient=patient)
     cycle = get_object_or_404(AdjuvantChemoCycle, adjuvant_cycle_id=cycle_id, course=course)
 
@@ -883,8 +923,11 @@ def adjuvant_drug_delete_view(request, mr_no, course_id, cycle_id, drug_id):
     """Deletes a drug administration row from an Adjuvant cycle."""
     if request.method != 'POST':
         return redirect('adjuvant_edit', mr_no=mr_no, course_id=course_id)
+    if not can_enter_treatment(request.user):
+        messages.error(request, "Permission denied: Treatment entry privileges required.")
+        return redirect('systemic_hub', mr_no=mr_no)
 
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(AdjuvantChemoCourse, adjuvant_course_id=course_id, patient=patient)
     cycle = get_object_or_404(AdjuvantChemoCycle, adjuvant_cycle_id=cycle_id, course=course)
     drug = get_object_or_404(AdjuvantChemoDrug, adjuvant_drug_id=drug_id, cycle=cycle)
@@ -903,8 +946,11 @@ def adjuvant_cycle_delete_view(request, mr_no, course_id, cycle_id):
     """Deletes an Adjuvant cycle."""
     if request.method != 'POST':
         return redirect('adjuvant_edit', mr_no=mr_no, course_id=course_id)
+    if not can_enter_treatment(request.user):
+        messages.error(request, "Permission denied: Treatment entry privileges required.")
+        return redirect('systemic_hub', mr_no=mr_no)
 
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(AdjuvantChemoCourse, adjuvant_course_id=course_id, patient=patient)
     cycle = get_object_or_404(AdjuvantChemoCycle, adjuvant_cycle_id=cycle_id, course=course)
 
@@ -925,13 +971,19 @@ def adjuvant_cycle_delete_view(request, mr_no, course_id, cycle_id):
 @login_required
 def concurrent_form_view(request, mr_no, course_id=None):
     """Replicates frmConcurrentChemo."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(ConcurrentChemoCourse, conc_chemo_course_id=course_id, patient=patient) if course_id else None
 
     regimens = ChemoRegimen.objects.filter(is_active=True)
     ebrt_courses = patient.ebrt_courses.filter(soft_deleted=False)
 
     if request.method == 'POST':
+        if not can_enter_treatment(request.user):
+            messages.error(request, "Permission denied: Treatment entry privileges required.")
+            return redirect('systemic_hub', mr_no=patient.mr_no)
+        if course and course.linked_ebrt_course and course.linked_ebrt_course.approval_locked:
+            messages.error(request, "Linked EBRT course is formally approved and locked against modifications.")
+            return redirect('systemic_hub', mr_no=patient.mr_no)
         if not course:
             course = ConcurrentChemoCourse(patient=patient, entered_by=request.user.username)
 
@@ -977,7 +1029,7 @@ def concurrent_form_view(request, mr_no, course_id=None):
 @login_required
 def concurrent_cycle_form_view(request, mr_no, course_id, cycle_id=None):
     """Replicates frmConcurrentChemoCycles - Single chemotherapy cycle administration."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = get_object_or_404(ConcurrentChemoCourse, conc_chemo_course_id=course_id, patient=patient)
     cycle = get_object_or_404(ConcurrentChemoCycle, conc_chemo_cycle_id=cycle_id, course=course) if cycle_id else None
 
@@ -987,6 +1039,12 @@ def concurrent_cycle_form_view(request, mr_no, course_id, cycle_id=None):
     drug = cycle.drugs.first() if cycle else None
 
     if request.method == 'POST':
+        if not can_enter_treatment(request.user):
+            messages.error(request, "Permission denied: Treatment entry privileges required.")
+            return redirect('systemic_hub', mr_no=patient.mr_no)
+        if course.linked_ebrt_course and course.linked_ebrt_course.approval_locked:
+            messages.error(request, "Linked EBRT course is formally approved and locked against modifications.")
+            return redirect('systemic_hub', mr_no=patient.mr_no)
         if not cycle:
             cycle = ConcurrentChemoCycle(course=course)
 

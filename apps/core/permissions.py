@@ -81,6 +81,58 @@ def can_manage_roles(user) -> bool:
     return False
 
 
+def has_capability(user, cap_field: str) -> bool:
+    """Check whether an authenticated user holds a specific Role capability flag."""
+    if not user or not user.is_authenticated:
+        return False
+    if is_admin_user(user):
+        return True
+    profile = getattr(user, 'profile', None)
+    if profile and profile.role and profile.role.is_active:
+        return bool(getattr(profile.role, cap_field, False))
+    return False
+
+
+def can_view_patients(user) -> bool:
+    return has_capability(user, 'cap_view_patients')
+
+
+def can_register_patient(user) -> bool:
+    return has_capability(user, 'cap_register_patient')
+
+
+def can_edit_demographics(user) -> bool:
+    return has_capability(user, 'cap_edit_demographics')
+
+
+def can_enter_clinical(user) -> bool:
+    return has_capability(user, 'cap_enter_clinical')
+
+
+def can_enter_investigations(user) -> bool:
+    return has_capability(user, 'cap_enter_investigations')
+
+
+def can_enter_treatment(user) -> bool:
+    return has_capability(user, 'cap_enter_treatment')
+
+
+def can_enter_dosimetry(user) -> bool:
+    return has_capability(user, 'cap_enter_dosimetry')
+
+
+def can_enter_followup(user) -> bool:
+    return has_capability(user, 'cap_enter_followup')
+
+
+def can_view_reports(user) -> bool:
+    return has_capability(user, 'cap_view_reports')
+
+
+def can_delete_records(user) -> bool:
+    return has_capability(user, 'cap_delete_records')
+
+
 # 16 Granular Capability Definitions grouped by category
 ROLE_CAPABILITY_CATEGORIES: List[Dict[str, Any]] = [
     {

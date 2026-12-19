@@ -45,10 +45,10 @@ REGION_LABELS_MAP = {
     "Cx_Sag_2_Post": "Cervix Sagittal - 2 - Post", "Cx_Sag_2_Ant": "Cervix Sagittal - 2 - Ant",
     "Para_Ax_2_Lt": "Parametrium Axial 2cm - Lt", "Para_Ax_3_Lt": "Parametrium Axial 3cm - Lt",
     "Para_Ax_2_Rt": "Parametrium Axial 2cm - Rt", "Para_Ax_3_Rt": "Parametrium Axial 3cm - Rt",
-    "Cx_Ax_Ant_Rt": "Cervix Axial - Ant - Rt", "Cx_Ax_Post_Lt": "Cervix Axial - Post - Rt",
-    "Cx_Ax_Ant_Lt": "Cervix Axial - Ant_Lt", "Cx_Ax_Ant": "Cervix Axial - Ant",
-    "Cx_Ax_Lat_Rt": "Cervix Axial - Lat - Rt", "Cx_Ax_Post": "Cervix Axial - Post",
-    "Cx_Ax_Lat_Lt": "Cervix Axial - Lat_Lt", "Ut_Body_Cor": "Uterine Body - Coronal",
+    "Cx_Ax_Ant_Rt": "Cervix Axial - Ant - Rt", "Cx_Ax_Post_Rt": "Cervix Axial - Post - Rt",
+    "Cx_Ax_Post_Lt": "Cervix Axial - Post - Lt", "Cx_Ax_Ant_Lt": "Cervix Axial - Ant - Lt",
+    "Cx_Ax_Ant": "Cervix Axial - Ant", "Cx_Ax_Lat_Rt": "Cervix Axial - Lat - Rt",
+    "Cx_Ax_Post": "Cervix Axial - Post", "Cx_Ax_Lat_Lt": "Cervix Axial - Lat - Lt", "Ut_Body_Cor": "Uterine Body - Coronal",
     "Ut_Body_Sag": "Uterine Body - Sagittal"
 }
 

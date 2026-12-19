@@ -66,6 +66,15 @@
                                     </span>
                                 </div>
                             {% endif %}
+                            {% if fu.ctcae_gi_grade is not None or fu.ctcae_gu_grade is not None or fu.ctcae_vaginal_grade is not None or fu.ctcae_hematologic_grade is not None %}
+                                <div style="margin-top: 2px; font-size: 10px; color: #9a3412;">
+                                    CTCAE:
+                                    {% if fu.ctcae_gi_grade is not None %}GI G{{ fu.ctcae_gi_grade }} {% endif %}
+                                    {% if fu.ctcae_gu_grade is not None %}GU G{{ fu.ctcae_gu_grade }} {% endif %}
+                                    {% if fu.ctcae_vaginal_grade is not None %}Vag G{{ fu.ctcae_vaginal_grade }} {% endif %}
+                                    {% if fu.ctcae_hematologic_grade is not None %}Heme G{{ fu.ctcae_hematologic_grade }}{% endif %}
+                                </div>
+                            {% endif %}
                         </td>
                         <td>
                             {% if fu.recurrence_detected %}

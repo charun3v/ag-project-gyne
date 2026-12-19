@@ -98,7 +98,11 @@ def run_tests():
     print(f"  - Wide Data Dictionary items count: {len(wide_dict_r)}")
     print(f"  - Long Data Dictionary items count: {len(long_dict_r)}")
     assert len(wide_dict_r) == len(wide_headers), f"Wide data dictionary ({len(wide_dict_r)}) must cover all wide headers ({len(wide_headers)})"
-    assert len(long_dict_r) == 16, "Long data dictionary must have 16 variables"
+    long_headers_check, _ = get_long_format_data(qs)
+    assert len(long_dict_r) == len(long_headers_check), f"Long data dictionary ({len(long_dict_r)}) must match long headers ({len(long_headers_check)})"
+    assert 'patient_name' not in wide_headers, "De-identified wide export must omit patient_name by default"
+    assert 'date_of_birth' not in wide_headers, "De-identified wide export must omit date_of_birth by default"
+    assert 'patient_name' not in long_headers_check, "De-identified long export must omit patient_name by default"
     print("  ✓ Data dictionary completely covers all clinical variables.")
 
     # 4. Test Long Format Generation
@@ -191,4 +195,6 @@ def run_tests():
     print("====================================================")
 
 if __name__ == '__main__':
-    run_tests()
+    from core.isolated_test_env import isolated_test_database
+    with isolated_test_database():
+        run_tests()

@@ -59,7 +59,7 @@ def run_tests():
     # Test 2: One-Click Automated Backup Creation
     # -------------------------------------------------------------
     print("\n[TEST 2] One-Click Automated Backup Creation...")
-    total_pts_db = Patient.objects.count()
+    total_pts_db = Patient.objects.filter(soft_deleted=False).count()
     res = bs.create_backup(notes="Automated test suite verification backup")
     assert res['success'], "Backup creation failed!"
 
@@ -72,7 +72,10 @@ def run_tests():
         namelist = zf.namelist()
         assert 'manifest.json' in namelist, "manifest.json missing from zip!"
         assert 'data.json' in namelist, "data.json missing from zip!"
-        assert 'database.sqlite3' in namelist, "database.sqlite3 missing from zip!"
+        from django.db import connection
+        db_name_path = str(connection.settings_dict.get('NAME', ''))
+        if connection.vendor == 'sqlite' and os.path.exists(db_name_path):
+            assert 'database.sqlite3' in namelist, "database.sqlite3 missing from zip!"
 
         manifest = json.loads(zf.read('manifest.json').decode('utf-8'))
         assert manifest['counts']['patients'] == total_pts_db, (
@@ -84,8 +87,11 @@ def run_tests():
     # Test 3: Patient Deduplication & Non-Destructive Update
     # -------------------------------------------------------------
     print("\n[TEST 3] Patient Deduplication & Non-Destructive Update...")
-    # Select first patient
+    # Select first patient (seed sample inside isolated test DB if empty)
+    from datetime import date
     pt = Patient.objects.first()
+    if not pt:
+        pt = Patient.objects.create(mr_no="BACKUP-ISO-001", pt_name="Isolated Backup Test", sex="Female", date_of_registration=date(2026, 1, 1), phone="9999999999")
     target_mr = pt.mr_no
     original_name = pt.pt_name
 
@@ -162,6 +168,7 @@ def run_tests():
     resp2 = backup_download_view(req2, res['filename'])
     assert resp2.status_code == 200, f"backup_download_view returned {resp2.status_code}"
     assert resp2['Content-Disposition'].startswith('attachment'), "Response is not an attachment download!"
+    resp2.close()
     print("  backup_download_view served backup archive as attachment download")
 
     print("\n" + "=" * 70)
@@ -170,4 +177,7 @@ def run_tests():
 
 
 if __name__ == '__main__':
-    run_tests()
+    from core.isolated_test_env import isolated_test_database
+    with isolated_test_database() as tmp_backup_dir:
+        bs.set_backup_destination_folder(tmp_backup_dir)
+        run_tests()

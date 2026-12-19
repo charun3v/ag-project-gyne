@@ -834,9 +834,9 @@ def build_patient_summary_pdf(patient):
                     eb_ott_str += f", {eb.interruption_days}d lost"
                 eb_ott_str += ")"
 
-            tech_str = str(eb.ebrt_technique) if eb.ebrt_technique else '3DCRT/IMRT'
-            intent_str = str(eb.ebrt_intent) if eb.ebrt_intent else 'Radical'
-            sites_str = ", ".join([s.ebrt_site.site_name for s in eb.sites.all()]) if eb.sites.exists() else "Whole Pelvis"
+            tech_str = str(eb.ebrt_technique) if eb.ebrt_technique else 'Not recorded'
+            intent_str = str(eb.ebrt_intent) if eb.ebrt_intent else 'Not recorded'
+            sites_str = ", ".join([s.ebrt_site.site_name for s in eb.sites.all()]) if eb.sites.exists() else "Not recorded"
 
             outside_centre_str = ""
             if eb.treatment_centre:
@@ -991,9 +991,9 @@ def build_patient_summary_pdf(patient):
             else:
                 bc_ott_str = "—"
 
-            dosing_str = bc.brachy_dosing.dosing_point if bc.brachy_dosing else (bc.sessions.first().brachy_dosing.dosing_point if bc.sessions.exists() and bc.sessions.first().brachy_dosing else "HR-CTV D90 (GEC-ESTRO)")
-            source_str = bc.brachy_source.source_name if bc.brachy_source else (bc.sessions.first().brachy_source.source_name if bc.sessions.exists() and bc.sessions.first().brachy_source else "HDR Ir-192")
-            centre_str = bc.treatment_centre.centre_name if bc.treatment_centre else "KMIO"
+            dosing_str = bc.brachy_dosing.dosing_point if bc.brachy_dosing else (bc.sessions.first().brachy_dosing.dosing_point if bc.sessions.exists() and bc.sessions.first().brachy_dosing else "Not recorded")
+            source_str = bc.brachy_source.source_name if bc.brachy_source else (bc.sessions.first().brachy_source.source_name if bc.sessions.exists() and bc.sessions.first().brachy_source else "Not recorded")
+            centre_str = bc.treatment_centre.centre_name if bc.treatment_centre else "Not recorded"
 
             # Applicator summaries
             app_summaries = []
@@ -1027,26 +1027,53 @@ def build_patient_summary_pdf(patient):
             # Fractions and Physical Totals
             all_fractions = []
             tot_physical_dose = 0.0
+            has_physical_dose = False
             tot_hrctv = 0.0
+            has_hrctv = False
             tot_rectum = 0.0
+            has_rectum = False
             tot_bladder = 0.0
+            has_bladder = False
             tot_sigmoid = 0.0
+            has_sigmoid = False
+            tot_point_a = 0.0
+            has_point_a = False
+            tot_trak = 0.0
+            has_trak = False
 
             for s in bc.sessions.all():
                 for f in s.fractions.all():
-                    d_val = f.dose_delivered_gy or f.prescribed_dose_gy or 0.0
-                    tot_physical_dose += d_val
-                    if f.hrctv_d90_gy: tot_hrctv += f.hrctv_d90_gy
-                    if f.rectum_dose_2cc_gy: tot_rectum += f.rectum_dose_2cc_gy
-                    if f.bladder_dose_2cc_gy: tot_bladder += f.bladder_dose_2cc_gy
-                    if f.sigmoid_dose_2cc_gy: tot_sigmoid += f.sigmoid_dose_2cc_gy
+                    d_val = f.dose_delivered_gy if f.dose_delivered_gy is not None else f.prescribed_dose_gy
+                    if d_val is not None:
+                        tot_physical_dose += d_val
+                        has_physical_dose = True
+                    if f.hrctv_d90_gy is not None:
+                        tot_hrctv += f.hrctv_d90_gy
+                        has_hrctv = True
+                    if f.rectum_dose_2cc_gy is not None:
+                        tot_rectum += f.rectum_dose_2cc_gy
+                        has_rectum = True
+                    if f.bladder_dose_2cc_gy is not None:
+                        tot_bladder += f.bladder_dose_2cc_gy
+                        has_bladder = True
+                    if f.sigmoid_dose_2cc_gy is not None:
+                        tot_sigmoid += f.sigmoid_dose_2cc_gy
+                        has_sigmoid = True
+                    if getattr(f, 'point_a_dose_gy', None) is not None:
+                        tot_point_a += f.point_a_dose_gy
+                        has_point_a = True
+                    if getattr(f, 'trak_gy_m2', None) is not None:
+                        tot_trak += f.trak_gy_m2
+                        has_trak = True
 
                     f_dt = f.fraction_date.strftime('%d-%b-%Y') if f.fraction_date else "—"
-                    d_parts = [f"{d_val} Gy"]
-                    if f.hrctv_d90_gy: d_parts.append(f"D90: {f.hrctv_d90_gy}Gy")
-                    if f.rectum_dose_2cc_gy: d_parts.append(f"R2cc: {f.rectum_dose_2cc_gy}Gy")
-                    if f.bladder_dose_2cc_gy: d_parts.append(f"B2cc: {f.bladder_dose_2cc_gy}Gy")
-                    if f.sigmoid_dose_2cc_gy: d_parts.append(f"Sig2cc: {f.sigmoid_dose_2cc_gy}Gy")
+                    d_parts = [f"{d_val} Gy" if d_val is not None else "Dose N/R"]
+                    if f.hrctv_d90_gy is not None: d_parts.append(f"D90: {f.hrctv_d90_gy}Gy")
+                    if getattr(f, 'point_a_dose_gy', None) is not None: d_parts.append(f"PtA: {f.point_a_dose_gy}Gy")
+                    if getattr(f, 'trak_gy_m2', None) is not None: d_parts.append(f"TRAK: {f.trak_gy_m2:.4f} Gy·m²")
+                    if f.rectum_dose_2cc_gy is not None: d_parts.append(f"R2cc: {f.rectum_dose_2cc_gy}Gy")
+                    if f.bladder_dose_2cc_gy is not None: d_parts.append(f"B2cc: {f.bladder_dose_2cc_gy}Gy")
+                    if f.sigmoid_dose_2cc_gy is not None: d_parts.append(f"Sig2cc: {f.sigmoid_dose_2cc_gy}Gy")
                     all_fractions.append((f.overall_fraction_number, f"<strong>Fx #{f.overall_fraction_number}:</strong> {' | '.join(d_parts)} ({f_dt})"))
 
             all_fractions.sort(key=lambda x: x[0])
@@ -1059,6 +1086,18 @@ def build_patient_summary_pdf(patient):
             bc_st = bc.get_treatment_status_display()
             if bc.compliance_reason:
                 bc_st += f" ({bc.compliance_reason.reason_name})"
+
+            phys_parts = [
+                f"Delivered Dose: <b>{tot_physical_dose:.1f} Gy</b>" if has_physical_dose else "Delivered Dose: <b>Not recorded</b>",
+                f"HR-CTV D90: <b>{tot_hrctv:.1f} Gy</b>" if has_hrctv else "HR-CTV D90: <b>Not recorded</b>",
+                f"Rectum 2cc: <b>{tot_rectum:.1f} Gy</b>" if has_rectum else "Rectum 2cc: <b>Not recorded</b>",
+                f"Bladder 2cc: <b>{tot_bladder:.1f} Gy</b>" if has_bladder else "Bladder 2cc: <b>Not recorded</b>",
+                f"Sigmoid 2cc: <b>{tot_sigmoid:.1f} Gy</b>" if has_sigmoid else "Sigmoid 2cc: <b>Not recorded</b>",
+            ]
+            if has_point_a:
+                phys_parts.append(f"Point A: <b>{tot_point_a:.1f} Gy</b>")
+            if has_trak:
+                phys_parts.append(f"TRAK: <b>{tot_trak:.4f} Gy·m²</b>")
 
             brachy_rows = [
                 [
@@ -1088,7 +1127,7 @@ def build_patient_summary_pdf(patient):
                 ],
                 [
                     Paragraph("<strong>Physical Totals:</strong>", table_cell_bold),
-                    Paragraph(f"Delivered Dose: <b>{tot_physical_dose:.1f} Gy</b> | HR-CTV D90: <b>{tot_hrctv:.1f} Gy</b> | Rectum 2cc: <b>{tot_rectum:.1f} Gy</b> | Bladder 2cc: <b>{tot_bladder:.1f} Gy</b> | Sigmoid 2cc: <b>{tot_sigmoid:.1f} Gy</b>", table_cell_style),
+                    Paragraph(" | ".join(phys_parts), table_cell_style),
                     "", "", "", ""
                 ]
             ]
@@ -1147,44 +1186,48 @@ def build_patient_summary_pdf(patient):
         else:
             total_ott_val = "—"
 
-        # 2. Cumulative EQD2 calculations (Tumour a/b=10, OARs a/b=3)
-        cum_tumor_eqd2 = 0.0
-        cum_rectum_eqd2 = 0.0
-        cum_bladder_eqd2 = 0.0
-        cum_sigmoid_eqd2 = 0.0
+        # 2. Separate EBRT, Separate Brachy, and Tagged Combined EQD2 calculations
+        from radiotherapy.dosimetry import compute_patient_radiotherapy_summary
+        rt_dos = compute_patient_radiotherapy_summary(ebrt_courses, brachy_courses)
 
-        for eb in ebrt_courses:
-            if eb.total_dose_gy and eb.total_fractions and eb.total_fractions > 0:
-                d_eb = eb.total_dose_gy / eb.total_fractions
-                cum_tumor_eqd2 += eb.total_dose_gy * ((d_eb + 10.0) / 12.0)
-                cum_rectum_eqd2 += eb.total_dose_gy * ((d_eb + 3.0) / 5.0)
-                cum_bladder_eqd2 += eb.total_dose_gy * ((d_eb + 3.0) / 5.0)
-                cum_sigmoid_eqd2 += eb.total_dose_gy * ((d_eb + 3.0) / 5.0)
+        def _fmt_gy(val, sub):
+            return f"<b>{val:.1f} Gy<sub>{sub}</sub></b>" if val is not None else "Not recorded"
 
-        for bc in brachy_courses:
-            ab_t = bc.alpha_beta_tumor or 10.0
-            ab_b = bc.alpha_beta_bladder or 3.0
-            ab_r = bc.alpha_beta_rectum or 3.0
-            ab_s = bc.alpha_beta_sigmoid or 3.0
-            for s in bc.sessions.all():
-                for fx in s.fractions.all():
-                    d_del = fx.dose_delivered_gy or fx.prescribed_dose_gy or 0.0
-                    hrctv = fx.hrctv_d90_gy if fx.hrctv_d90_gy is not None else d_del
-                    if hrctv and (2.0 + ab_t) > 0:
-                        cum_tumor_eqd2 += hrctv * ((hrctv + ab_t) / (2.0 + ab_t))
-                    if fx.rectum_dose_2cc_gy and (2.0 + ab_r) > 0:
-                        cum_rectum_eqd2 += fx.rectum_dose_2cc_gy * ((fx.rectum_dose_2cc_gy + ab_r) / (2.0 + ab_r))
-                    if fx.bladder_dose_2cc_gy and (2.0 + ab_b) > 0:
-                        cum_bladder_eqd2 += fx.bladder_dose_2cc_gy * ((fx.bladder_dose_2cc_gy + ab_b) / (2.0 + ab_b))
-                    if fx.sigmoid_dose_2cc_gy and (2.0 + ab_s) > 0:
-                        cum_sigmoid_eqd2 += fx.sigmoid_dose_2cc_gy * ((fx.sigmoid_dose_2cc_gy + ab_s) / (2.0 + ab_s))
+        eqd2_parts = []
+        for eb_dos in rt_dos['ebrt_eqd2_list']:
+            if eb_dos['has_dose']:
+                eqd2_parts.append(
+                    f"<b>EBRT #{eb_dos['course'].course_sequence} (Alone):</b> "
+                    f"Tumour {_fmt_gy(eb_dos['tumor_eqd2'], '10')} | "
+                    f"OAR {_fmt_gy(eb_dos['oar_eqd2'], '3')}"
+                )
+            else:
+                eqd2_parts.append(f"<b>EBRT #{eb_dos['course'].course_sequence} (Alone):</b> Dose not recorded")
 
-        eqd2_str = (
-            f"Tumour: <font color='#166534'><b>{cum_tumor_eqd2:.1f} Gy₁₀</b></font> &nbsp;|&nbsp; "
-            f"Rectum 2cc: <font color='#9a3412'><b>{cum_rectum_eqd2:.1f} Gy₃</b></font> &nbsp;|&nbsp; "
-            f"Bladder 2cc: <font color='#9a3412'><b>{cum_bladder_eqd2:.1f} Gy₃</b></font> &nbsp;|&nbsp; "
-            f"Sigmoid (Sig) 2cc: <font color='#9a3412'><b>{cum_sigmoid_eqd2:.1f} Gy₃</b></font>"
-        )
+        for br_dos in rt_dos['brachy_eqd2_list']:
+            warn_txt = f" <font color='#b45309'>[Incomplete: {', '.join(br_dos['oar_warnings'])}]</font>" if br_dos['has_missing_oar'] else ""
+            eqd2_parts.append(
+                f"<b>Brachy #{br_dos['course'].course_sequence} (Alone):</b> "
+                f"Tumour {_fmt_gy(br_dos['brachy_tumor_eqd2'], '10')} | "
+                f"Bladder 2cc {_fmt_gy(br_dos['brachy_bladder_eqd2'], '3')} | "
+                f"Rectum 2cc {_fmt_gy(br_dos['brachy_rectum_eqd2'], '3')} | "
+                f"Sigmoid 2cc {_fmt_gy(br_dos['brachy_sigmoid_eqd2'], '3')}{warn_txt}"
+            )
+            if br_dos['is_linked']:
+                eqd2_parts.append(
+                    f"<b>Combined (EBRT #{br_dos['linked_ebrt'].course_sequence} + Brachy #{br_dos['course'].course_sequence}):</b> "
+                    f"Tumour <font color='#166534'>{_fmt_gy(br_dos['combined_tumor_eqd2'], '10')}</font> | "
+                    f"Bladder 2cc <font color='#9a3412'>{_fmt_gy(br_dos['combined_bladder_eqd2'], '3')}</font> | "
+                    f"Rectum 2cc <font color='#9a3412'>{_fmt_gy(br_dos['combined_rectum_eqd2'], '3')}</font> | "
+                    f"Sigmoid 2cc <font color='#9a3412'>{_fmt_gy(br_dos['combined_sigmoid_eqd2'], '3')}</font>"
+                )
+            elif ebrt_courses:
+                eqd2_parts.append(
+                    f"<b>Combined (Brachy #{br_dos['course'].course_sequence}):</b> "
+                    f"Not calculated (course not tagged to an EBRT course)"
+                )
+
+        eqd2_str = "<br/>".join(eqd2_parts) if eqd2_parts else "Not recorded"
 
         ott_rows = [
             [
@@ -1192,7 +1235,7 @@ def build_patient_summary_pdf(patient):
                 Paragraph(f"<font color='#003366' size='8.5'><b>{total_ott_val}</b></font>", table_cell_style),
             ],
             [
-                Paragraph("<strong>Cumulative EQD2:</strong>", table_cell_bold),
+                Paragraph("<strong>EQD2 Summary:</strong>", table_cell_bold),
                 Paragraph(eqd2_str, table_cell_style),
             ]
         ]

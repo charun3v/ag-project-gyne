@@ -5,6 +5,7 @@ from datetime import date
 
 from patients.models import Patient
 from core.models import AuditLog
+from core.permissions import can_view_patients, can_enter_investigations, can_view_reports
 from clinical.models import Histology, Grade
 from investigations.models import (
     BloodInvestigation, PathologyInvestigation, ImagingInvestigation, MRIPelvisDetail, MRINodalStation,
@@ -16,7 +17,10 @@ from investigations.models import (
 @login_required
 def investigations_hub_view(request, mr_no):
     """Central Investigations Hub replicating frmInvestigations with tabbed subforms."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    if not can_view_patients(request.user):
+        messages.error(request, "Permission denied.")
+        return redirect('dashboard')
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
 
     blood_tests = patient.blood_tests.filter(soft_deleted=False)
     pathology_reports = patient.pathology_reports.filter(soft_deleted=False)
@@ -40,10 +44,13 @@ def investigations_hub_view(request, mr_no):
 @login_required
 def blood_form_view(request, mr_no, blood_id=None):
     """Replicates frmBlood - Complete hematology, biochemistry and renal panels."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     blood = get_object_or_404(BloodInvestigation, blood_id=blood_id, patient=patient) if blood_id else None
 
     if request.method == 'POST':
+        if not can_enter_investigations(request.user):
+            messages.error(request, "Permission denied: Investigation entry privileges required.")
+            return redirect('investigations_hub', mr_no=mr_no)
         test_date_raw = request.POST.get('test_date', '').strip()
         if not test_date_raw:
             messages.error(request, "Blood test date is mandatory.")
@@ -132,7 +139,7 @@ def blood_form_view(request, mr_no, blood_id=None):
 @login_required
 def pathology_form_view(request, mr_no, path_id=None):
     """Replicates frmPathology - Biopsy and cytology reports."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     path_report = get_object_or_404(PathologyInvestigation, path_id=path_id, patient=patient) if path_id else None
 
     specimens = PathSpecimen.objects.filter(is_active=True)
@@ -143,6 +150,9 @@ def pathology_form_view(request, mr_no, path_id=None):
     grades = Grade.objects.filter(is_active=True)
 
     if request.method == 'POST':
+        if not can_enter_investigations(request.user):
+            messages.error(request, "Permission denied: Investigation entry privileges required.")
+            return redirect('investigations_hub', mr_no=mr_no)
         path_date_raw = request.POST.get('path_date', '').strip()
         if not path_date_raw:
             messages.error(request, "Pathology report date is mandatory.")
@@ -232,7 +242,7 @@ def pathology_form_view(request, mr_no, path_id=None):
 @login_required
 def imaging_form_view(request, mr_no, imaging_id=None):
     """Replicates frmImaging - Radiology imaging with MRI Pelvis detail & nodal stations."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     imaging = get_object_or_404(ImagingInvestigation, imaging_id=imaging_id, patient=patient) if imaging_id else None
 
     imaging_types = ImagingType.objects.filter(is_active=True)
@@ -253,6 +263,9 @@ def imaging_form_view(request, mr_no, imaging_id=None):
             selected_site_ids = [pelvis_site.imaging_site_id]
 
     if request.method == 'POST':
+        if not can_enter_investigations(request.user):
+            messages.error(request, "Permission denied: Investigation entry privileges required.")
+            return redirect('investigations_hub', mr_no=mr_no)
         imaging_date_raw = request.POST.get('imaging_date', '').strip()
         raw_site_ids = request.POST.getlist('imaging_site_ids')
         curr_selected_ids = [int(x) for x in raw_site_ids if str(x).isdigit()]
@@ -440,7 +453,7 @@ def imaging_form_view(request, mr_no, imaging_id=None):
 @login_required
 def molecular_form_view(request, mr_no, molecular_id=None):
     """Replicates frmMolecular - Molecular pathology, IHC & biomarkers."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     mol = get_object_or_404(MolecularInvestigation, molecular_id=molecular_id, patient=patient) if molecular_id else None
 
     mol_types = MolecularType.objects.filter(is_active=True)
@@ -448,6 +461,9 @@ def molecular_form_view(request, mr_no, molecular_id=None):
     markers = MolecularMarker.objects.filter(is_active=True)
 
     if request.method == 'POST':
+        if not can_enter_investigations(request.user):
+            messages.error(request, "Permission denied: Investigation entry privileges required.")
+            return redirect('investigations_hub', mr_no=mr_no)
         test_date_raw = request.POST.get('test_date', '').strip()
         if not test_date_raw:
             messages.error(request, "Molecular test date is mandatory.")
@@ -521,10 +537,13 @@ def molecular_form_view(request, mr_no, molecular_id=None):
 @login_required
 def echo_form_view(request, mr_no, echo_id=None):
     """Echocardiogram entry form with Ejection Fraction (%) and clinical findings."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     echo = get_object_or_404(EchocardiogramInvestigation, echo_id=echo_id, patient=patient) if echo_id else None
 
     if request.method == 'POST':
+        if not can_enter_investigations(request.user):
+            messages.error(request, "Permission denied: Investigation entry privileges required.")
+            return redirect('investigations_hub', mr_no=mr_no)
         echo_date_raw = request.POST.get('echo_date', '').strip()
         if not echo_date_raw:
             messages.error(request, "Echocardiogram date is mandatory.")
@@ -602,8 +621,11 @@ def echo_form_view(request, mr_no, echo_id=None):
 @login_required
 def investigations_pdf_view(request, mr_no):
     """Generates and serves A4 PDF report of Diagnostic Investigations."""
+    if not can_view_reports(request.user):
+        messages.error(request, "Permission denied: Report access privileges required.")
+        return redirect('investigations_hub', mr_no=mr_no)
     from django.http import HttpResponse
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     from investigations.pdf_investigations import build_investigations_pdf
     buf = build_investigations_pdf(patient)
     response = HttpResponse(buf.getvalue(), content_type='application/pdf')

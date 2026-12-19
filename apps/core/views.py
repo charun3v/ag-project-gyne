@@ -42,6 +42,24 @@ def login_view(request):
         user_match = User.objects.filter(username__iexact=u).first()
         lookup_username = user_match.username if user_match else u
 
+        from core.audit import log_auth_event
+        from datetime import timedelta
+
+        match_profile = getattr(user_match, 'profile', None) if user_match else None
+        if match_profile and match_profile.locked_until and match_profile.locked_until > timezone.now():
+            remaining_mins = max(1, int((match_profile.locked_until - timezone.now()).total_seconds() // 60) + 1)
+            log_auth_event(
+                'LOCKOUT',
+                lookup_username,
+                full_name=user_match.first_name if user_match else '',
+                notes=f"Blocked login attempt during active lockout ({remaining_mins} min remaining).",
+            )
+            messages.error(
+                request,
+                f"Account temporarily locked due to repeated failed login attempts. Try again in {remaining_mins} minute(s)."
+            )
+            return render(request, 'core/login.html')
+
         user = authenticate(request, username=lookup_username, password=p)
         if user is not None:
             profile = getattr(user, 'profile', None)
@@ -51,7 +69,17 @@ def login_view(request):
                     "Your account is awaiting Admin approval. Please wait for Admin approval before logging in."
                 )
                 return render(request, 'core/login.html')
+            if profile and (profile.failed_login_count or profile.locked_until):
+                profile.failed_login_count = 0
+                profile.locked_until = None
+                profile.save(update_fields=['failed_login_count', 'locked_until'])
             login(request, user)
+            log_auth_event(
+                'LOGIN',
+                user.username,
+                full_name=user.first_name,
+                notes="User logged in successfully.",
+            )
             messages.success(request, f"Welcome back, {user.first_name or user.username}!")
             return redirect('dashboard')
         else:
@@ -70,6 +98,31 @@ def login_view(request):
                         "Your account is deactivated. Please contact an Administrator."
                     )
                     return render(request, 'core/login.html')
+
+            log_auth_event(
+                'LOGIN_FAIL',
+                lookup_username or u,
+                full_name=user_match.first_name if user_match else '',
+                notes="Failed login attempt (invalid credentials).",
+            )
+            if match_profile:
+                match_profile.failed_login_count = (match_profile.failed_login_count or 0) + 1
+                match_profile.last_failed_login = timezone.now()
+                if match_profile.failed_login_count >= 5:
+                    match_profile.locked_until = timezone.now() + timedelta(minutes=15)
+                    match_profile.save(update_fields=['failed_login_count', 'last_failed_login', 'locked_until'])
+                    log_auth_event(
+                        'LOCKOUT',
+                        lookup_username,
+                        full_name=user_match.first_name if user_match else '',
+                        notes=f"Account locked for 15 minutes after {match_profile.failed_login_count} failed login attempts.",
+                    )
+                    messages.error(
+                        request,
+                        "Too many failed login attempts. Account locked for 15 minutes."
+                    )
+                    return render(request, 'core/login.html')
+                match_profile.save(update_fields=['failed_login_count', 'last_failed_login'])
 
             messages.error(request, "Invalid username or password. Please verify credentials.")
     return render(request, 'core/login.html')
@@ -173,6 +226,9 @@ def register_account_view(request):
     })
 
 def logout_view(request):
+    if request.user.is_authenticated:
+        from core.audit import log_auth_event
+        log_auth_event('LOGOUT', request.user.username, full_name=request.user.first_name, notes="User logged out.")
     logout(request)
     messages.info(request, "You have been logged out.")
     return redirect('login')
@@ -515,6 +571,7 @@ def export_data_view(request):
     qs = qs.prefetch_related(
         'diagnoses__primary_site', 'diagnoses__histology', 'diagnoses__grade',
         'encounters__ecog', 'encounters__encounter_type',
+        'surgeries',
         'nact_courses__chemo_regimen', 'nact_courses__response_to_nact', 'nact_courses__nact_status',
         'ebrt_courses__ebrt_intent', 'ebrt_courses__ebrt_technique', 'ebrt_courses__sites__ebrt_site',
         'ebrt_courses__concurrent_chemo_courses__chemo_regimen',
@@ -524,17 +581,18 @@ def export_data_view(request):
         'follow_up_records__recurrence_sites', 'follow_up_records__cause_of_death'
     ).order_by('-date_of_registration', 'mr_no')
 
+    include_identifiers = params.get('include_identifiers', '').strip().lower() in ('1', 'true', 'on', 'yes')
     site_slug = selected_site.lower().replace(' ', '_') if (selected_site and selected_site.upper() != 'ALL') else 'all_sites'
     date_stamp = date.today().strftime('%Y%m%d')
 
     if dataset_format == 'long':
-        headers, rows = get_long_format_data(qs)
-        dict_headers, dict_rows = get_long_data_dictionary()
+        headers, rows = get_long_format_data(qs, include_identifiers=include_identifiers)
+        dict_headers, dict_rows = get_long_data_dictionary(include_identifiers=include_identifiers)
         filename_base = f"gynae_events_long_{site_slug}_{date_stamp}"
         sheet_title = "Event_Timeline"
     else:
-        headers, rows = get_wide_format_data(qs)
-        dict_headers, dict_rows = get_wide_data_dictionary()
+        headers, rows = get_wide_format_data(qs, include_identifiers=include_identifiers)
+        dict_headers, dict_rows = get_wide_data_dictionary(include_identifiers=include_identifiers)
         filename_base = f"gynae_patients_wide_{site_slug}_{date_stamp}"
         sheet_title = "Patients_Analysis"
 
@@ -1547,7 +1605,7 @@ def lookup_reorder_view(request, category):
 @login_required
 def nact_router_view(request, mr_no):
     """Direct route from Dashboard NACT cell to patient's NACT course."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = patient.nact_courses.filter(soft_deleted=False).first()
     if course:
         return redirect('nact_edit', mr_no=patient.mr_no, course_id=course.nact_course_id)
@@ -1557,7 +1615,7 @@ def nact_router_view(request, mr_no):
 @login_required
 def ebrt_router_view(request, mr_no):
     """Direct route from Dashboard EBRT cell to patient's EBRT course."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = patient.ebrt_courses.filter(soft_deleted=False).first()
     if course:
         return redirect('ebrt_edit', mr_no=patient.mr_no, course_id=course.ebrt_course_id)
@@ -1567,7 +1625,7 @@ def ebrt_router_view(request, mr_no):
 @login_required
 def adjuvant_router_view(request, mr_no):
     """Direct route from Dashboard Adj Chemo cell to patient's Adjuvant Chemotherapy course."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = patient.adjuvant_courses.filter(soft_deleted=False).first()
     if course:
         return redirect('adjuvant_edit', mr_no=patient.mr_no, course_id=course.adjuvant_course_id)
@@ -1577,7 +1635,7 @@ def adjuvant_router_view(request, mr_no):
 @login_required
 def brachy_router_view(request, mr_no):
     """Direct route to patient's Brachytherapy course."""
-    patient = get_object_or_404(Patient, mr_no=mr_no)
+    patient = get_object_or_404(Patient, mr_no=mr_no, soft_deleted=False)
     course = patient.brachy_courses.filter(soft_deleted=False).first()
     if course:
         return redirect('brachy_edit', mr_no=patient.mr_no, course_id=course.brachy_course_id)
@@ -1766,14 +1824,14 @@ def backup_manager_view(request):
 
     from systemic.models import ConcurrentChemoCourse
 
-    total_patients = Patient.objects.count()
-    total_encounters = Encounter.objects.count()
+    total_patients = Patient.objects.filter(soft_deleted=False).count()
+    total_encounters = Encounter.objects.filter(soft_deleted=False).count()
     total_treatments = (
-        EBRTCourse.objects.count() +
-        BrachyCourse.objects.count() +
-        NACTCourse.objects.count() +
-        ConcurrentChemoCourse.objects.count() +
-        AdjuvantChemoCourse.objects.count()
+        EBRTCourse.objects.filter(soft_deleted=False).count() +
+        BrachyCourse.objects.filter(soft_deleted=False).count() +
+        NACTCourse.objects.filter(soft_deleted=False).count() +
+        ConcurrentChemoCourse.objects.filter(soft_deleted=False).count() +
+        AdjuvantChemoCourse.objects.filter(soft_deleted=False).count()
     )
 
     return render(request, 'core/backup_manager.html', {
